@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && vite build",
     "migrate": "node --env-file-if-exists=.env --import tsx backend/migrate.ts",
-    "check:commerce": "node --env-file-if-exists=.env scripts/check-commerce.mjs"
+    "check:commerce": "node --env-file-if-exists=.env scripts/check-commerce.mjs",
+    "check:mcp": "node --env-file-if-exists=.env scripts/check-mcp.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",
