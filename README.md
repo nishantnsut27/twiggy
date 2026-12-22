@@ -2,6 +2,8 @@
 
 Twiggy Genie is a food-ordering project for India AI Open. The project has a React catalogue and commerce API. The planned web chat and MCP clients will share the same commerce operations.
 
+The Express API, PostgreSQL migrations and seed code live in `backend/`. The React catalogue lives in `src/`. Run npm commands from the repository root.
+
 ## Local setup
 
 Use Node.js 22.12 or later and PostgreSQL. Create an empty database named `twiggy`. Copy `.env.example` to `.env` and set `DATABASE_URL` to a connection string for a PostgreSQL user with table creation privileges in that database.

@@ -32,7 +32,7 @@ function script(path) {
 }
 
 async function startServer() {
-  server = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], { env })
+  server = spawn(process.execPath, ['--import', 'tsx', 'backend/server.ts'], { env })
   serverExit = once(server, 'exit')
   server.stderr.on('data', (chunk) => { serverOutput += chunk })
   return new Promise((resolve, reject) => {
@@ -407,10 +407,10 @@ try {
   schemaCreated = true
   await db.connect()
   dbConnected = true
-  script('src/seed.ts')
-  script('src/seed.ts')
-  assert.match(script('src/migrate.ts'), /Applied migrations:/)
-  assert.match(script('src/migrate.ts'), /up to date/)
+  script('backend/seed.ts')
+  script('backend/seed.ts')
+  assert.match(script('backend/migrate.ts'), /Applied migrations:/)
+  assert.match(script('backend/migrate.ts'), /up to date/)
   base = await startServer()
   await verifyCatalogue()
   await verifyAccounts()

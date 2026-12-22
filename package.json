@@ -7,11 +7,11 @@
   },
   "scripts": {
     "check:data": "node scripts/check-data.mjs",
-    "seed": "node --env-file-if-exists=.env --import tsx src/seed.ts",
-    "start": "node --env-file-if-exists=.env --import tsx src/server.ts",
+    "seed": "node --env-file-if-exists=.env --import tsx backend/seed.ts",
+    "start": "node --env-file-if-exists=.env --import tsx backend/server.ts",
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && vite build",
-    "migrate": "node --env-file-if-exists=.env --import tsx src/migrate.ts",
+    "migrate": "node --env-file-if-exists=.env --import tsx backend/migrate.ts",
     "check:commerce": "node --env-file-if-exists=.env scripts/check-commerce.mjs"
   },
   "dependencies": {

@@ -1,4 +1,4 @@
-import { loadCatalogue, loadRecords } from '../src/catalogue-data.mjs'
+import { loadCatalogue, loadRecords } from '../backend/catalogue-data.mjs'
 
 const [{ restaurants, dishes }, intents] = await Promise.all([
   loadCatalogue(),
