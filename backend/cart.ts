@@ -86,21 +86,26 @@ export async function getCart(userId: string) {
   })
 }
 
+async function saveOrderBudget(client: PoolClient, userId: string, budget: number | null) {
+  await client.query('UPDATE profiles SET order_budget = $1, cart_version = cart_version + 1 WHERE user_id = $2', [budget, userId])
+}
+
 export async function setOrderBudget(userId: string, value: unknown) {
   const budget = value === null ? null : integer(value, 'Order budget')
   return transaction(async (client) => {
     const profile = await loadProfile(client, userId, true)
     const cart = enforceOrderBudget(summarizeCart(await readCart(client, userId, true), budget))
     if (profile.order_budget !== budget) {
-      await client.query('UPDATE profiles SET order_budget = $1, cart_version = cart_version + 1 WHERE user_id = $2', [budget, userId])
+      await saveOrderBudget(client, userId, budget)
     }
     return cart
   })
 }
 
-async function writeCartItem(userId: string, rawDishId: unknown, rawQuantity: unknown, add: boolean) {
+async function writeCartItem(userId: string, rawDishId: unknown, rawQuantity: unknown, add: boolean, rawBudget?: unknown) {
   const id = dishId(rawDishId)
   const quantity = integer(rawQuantity, 'Quantity', 1)
+  const budget = rawBudget === undefined ? undefined : integer(rawBudget, 'Order budget')
   return transaction(async (client) => {
     const profile = await loadProfile(client, userId, true)
     const { rows: [existing] } = await client.query<{ quantity: number }>(
@@ -123,12 +128,16 @@ async function writeCartItem(userId: string, rawDishId: unknown, rawQuantity: un
 
     const lines = await readCart(client, userId, true)
     validateCart(lines, profile)
-    return enforceOrderBudget(summarizeCart(lines, profile.order_budget))
+    const cart = enforceOrderBudget(summarizeCart(lines, budget ?? profile.order_budget))
+    if (budget !== undefined && budget !== profile.order_budget) {
+      await saveOrderBudget(client, userId, budget)
+    }
+    return cart
   })
 }
 
-export function addCartItem(userId: string, id: unknown, quantity: unknown) {
-  return writeCartItem(userId, id, quantity, true)
+export function addCartItem(userId: string, id: unknown, quantity: unknown, budget?: unknown) {
+  return writeCartItem(userId, id, quantity, true, budget)
 }
 
 export function setCartQuantity(userId: string, id: unknown, quantity: unknown) {

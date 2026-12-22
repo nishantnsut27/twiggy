@@ -2,6 +2,8 @@ import express from 'express'
 import { resolve } from 'node:path'
 import { pool } from './db'
 import { commerceApi } from './commerce-api'
+import { getMenu } from './menu'
+import { ApiError } from './http'
 import { mcp } from './mcp/transport'
 
 const app = express()
@@ -22,15 +24,12 @@ app.get('/api/restaurants/:id/menu', async (req, res) => {
     res.status(400).json({ error: 'Expected veg, egg or nonveg.' })
     return
   }
-  const id = req.params.id
-  if (!(await pool.query('SELECT 1 FROM restaurants WHERE id = $1', [id])).rowCount) {
-    res.status(404).json({ error: 'Restaurant not found.' })
-    return
+  try {
+    res.json(await getMenu(req.params.id, diet))
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error
+    res.status(error.status).json({ error: error.message })
   }
-  const menu = await pool.query(
-    'SELECT * FROM dishes WHERE restaurant_id = $1 AND ($2::text IS NULL OR veg_type = $2) ORDER BY id',
-    [id, diet ?? null])
-  res.json(menu.rows)
 })
 app.use('/api', commerceApi)
 app.use('/mcp', mcp)
