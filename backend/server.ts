@@ -2,6 +2,7 @@ import express from 'express'
 import { resolve } from 'node:path'
 import { pool } from './db'
 import { commerceApi } from './commerce-api'
+import { mcp } from './mcp/transport'
 
 const app = express()
 app.get('/api/restaurants', async (req, res) => {
@@ -32,6 +33,7 @@ app.get('/api/restaurants/:id/menu', async (req, res) => {
   res.json(menu.rows)
 })
 app.use('/api', commerceApi)
+app.use('/mcp', mcp)
 app.use(express.static(resolve('dist')))
 app.use(((error, _req, res, _next) => {
   console.error(error.message)
