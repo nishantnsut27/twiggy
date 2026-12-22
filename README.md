@@ -36,6 +36,7 @@ Each successful signup, login, or eval token request returns `{"token":"..."}`. 
 | `GET /api/profile` | Read the authenticated profile. |
 | `PATCH /api/profile` | Update any subset of the profile fields. |
 | `GET /api/search` | Search the profile city with optional `cuisine`, `diet`, `max_price`, `min_rating` and `max_eta` query parameters. |
+| `PUT /api/cart/budget` | Set an explicit whole-order limit with `{"order_budget":300}`. Send `null` to clear it. |
 | `GET /api/cart` | Return the authenticated cart items and total in rupees. |
 | `POST /api/cart/items` | Add `{"dish_id":"D0001","quantity":1}` to the existing line quantity. Use a dish in the profile city. |
 | `PUT /api/cart/items/:dishId` | Replace the quantity on an existing line with `{"quantity":2}`. |
@@ -51,6 +52,8 @@ Profiles accept `city`, `diet`, `allergens`, `budget`, `address` and `location` 
 Search returns matching restaurants with their matching dishes. All dish criteria apply to the same dish, and the account's dietary and allergen restrictions always apply. `min_rating` is the minimum dish rating. `max_price` defaults to the profile's per-dish budget when present. An explicit `max_price` overrides that search default. Search can return closed restaurants with `is_open: false`. Checkout requires each restaurant to be open.
 
 The delivery ETA is dish prep time plus straight-line travel at 20 km/h, rounded up to the next minute. A city-only profile uses the arithmetic mean of the seeded restaurant coordinates in that city. `max_eta` is in whole minutes. These are simulation estimates.
+
+The order budget caps the combined price of all units across all cart lines, independently of the profile search budget. An over-budget edit returns HTTP 409 (`order_budget_exceeded`) and leaves the cart intact. Changing the limit invalidates older previews. The limit resets after successful checkout.
 
 A preview expires after five minutes and can be used once. Changing a profile or cart invalidates its older previews. Checkout rechecks the quote, quantities, profile constraints and current restaurant availability. Exactly ₹2,000 needs only the normal confirmation. The simulation starts at `PLACED`, moves to `ACCEPTED` at 3 seconds, `PREPARING` at 6, `OUT_FOR_DELIVERY` at 9, and `DELIVERED` at 12. Tracking persists the current state, and cancellation is available until 9 seconds after placement.
 

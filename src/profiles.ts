@@ -19,7 +19,7 @@ export type Profile = {
   address: string | null
   location: Location | null
 }
-type StoredProfile = Profile & { cart_version: string }
+type StoredProfile = Profile & { cart_version: string; order_budget: number | null }
 type ProfileRow = Omit<StoredProfile, 'location'> & { lat: number | null; lng: number | null }
 
 export function parseDiet(value: unknown): Diet {
@@ -97,7 +97,7 @@ export async function insertProfile(client: PoolClient, userId: string, profile:
 
 export async function loadProfile(client: PoolClient | typeof pool, userId: string, lock = false): Promise<StoredProfile> {
   const { rows: [row] } = await client.query<ProfileRow>(
-    `SELECT city, diet, allergens, budget, address, lat, lng, cart_version FROM profiles WHERE user_id = $1
+    `SELECT city, diet, allergens, budget, address, lat, lng, cart_version, order_budget FROM profiles WHERE user_id = $1
      ${lock ? 'FOR UPDATE' : ''}`,
     [userId],
   )

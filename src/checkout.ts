@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { PoolClient } from 'pg'
-import { advanceCartVersion, readCart, summarizeCart, validateCart, type CartItem } from './cart'
+import { enforceOrderBudget, readCart, summarizeCart, validateCart, type CartItem } from './cart'
 import { ApiError, uuid } from './http'
 import { loadProfile } from './profiles'
 import { transaction } from './transaction'
@@ -37,7 +37,7 @@ async function checkoutCart(client: PoolClient, userId: string, profile: Awaited
   const lines = await readCart(client, userId, true)
   if (!lines.length) throw new ApiError(409, 'cart_empty', 'The cart is empty.')
   validateCart(lines, profile, true)
-  return summarizeCart(lines)
+  return enforceOrderBudget(summarizeCart(lines, profile.order_budget))
 }
 
 async function confirmCurrentCart(client: PoolClient, userId: string, id: string) {
@@ -121,7 +121,7 @@ export async function placeOrder(userId: string, rawId: unknown) {
       [order.id, JSON.stringify(cart.items)],
     )
     await client.query('DELETE FROM cart_items WHERE user_id = $1', [userId])
-    await advanceCartVersion(client, userId)
+    await client.query('UPDATE profiles SET order_budget = NULL, cart_version = cart_version + 1 WHERE user_id = $1', [userId])
     return { ...order, ...cart }
   })
 }

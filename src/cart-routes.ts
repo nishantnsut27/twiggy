@@ -1,12 +1,17 @@
 import { Router } from 'express'
 import { requireUser } from './auth'
-import { addCartItem, getCart, removeCartItem, setCartQuantity } from './cart'
+import { addCartItem, getCart, removeCartItem, setOrderBudget, setCartQuantity } from './cart'
 import { record } from './http'
 
 export const cartRoutes = Router()
 
 cartRoutes.get('/cart', requireUser, async (_req, res) => {
   res.json(await getCart(res.locals.userId))
+})
+
+cartRoutes.put('/cart/budget', requireUser, async (req, res) => {
+  const { order_budget } = record(req.body, ['order_budget'])
+  res.json(await setOrderBudget(res.locals.userId, order_budget))
 })
 
 cartRoutes.post('/cart/items', requireUser, async (req, res) => {

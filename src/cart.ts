@@ -19,7 +19,7 @@ type CartLine = DietaryDish & {
 export type CartItem = Pick<CartLine, 'dish_id' | 'dish_name' | 'restaurant_id' | 'restaurant_name' | 'quantity' | 'unit_price'> & {
   subtotal: number
 }
-export type Cart = { items: CartItem[]; total: number }
+export type Cart = { items: CartItem[]; total: number; order_budget?: number }
 
 function dishId(value: unknown): string {
   if (typeof value !== 'string' || !/^D[0-9]{4}$/.test(value)) badInput('Dish ID must have the form D0001.')
@@ -37,7 +37,7 @@ export async function readCart(client: PoolClient | typeof pool, userId: string,
   return rows
 }
 
-export function summarizeCart(lines: CartLine[]): Cart {
+export function summarizeCart(lines: CartLine[], budget: number | null): Cart {
   let total = 0
   const items = lines.map((line) => {
     const { dish_id, dish_name, restaurant_id, restaurant_name, quantity, unit_price } = line
@@ -48,7 +48,14 @@ export function summarizeCart(lines: CartLine[]): Cart {
     }
     return { dish_id, dish_name, restaurant_id, restaurant_name, quantity, unit_price, subtotal }
   })
-  return { items, total }
+  return budget === null ? { items, total } : { items, total, order_budget: budget }
+}
+
+export function enforceOrderBudget(cart: Cart): Cart {
+  if (cart.order_budget !== undefined && cart.total > cart.order_budget) {
+    throw new ApiError(409, 'order_budget_exceeded', 'Cart total exceeds the explicit order budget.')
+  }
+  return cart
 }
 
 export function validateCart(lines: CartLine[], profile: Profile, requireOpen = false) {
@@ -73,7 +80,22 @@ export async function advanceCartVersion(client: PoolClient, userId: string) {
 }
 
 export async function getCart(userId: string) {
-  return summarizeCart(await readCart(pool, userId))
+  return transaction(async (client) => {
+    const profile = await loadProfile(client, userId, true)
+    return summarizeCart(await readCart(client, userId), profile.order_budget)
+  })
+}
+
+export async function setOrderBudget(userId: string, value: unknown) {
+  const budget = value === null ? null : integer(value, 'Order budget')
+  return transaction(async (client) => {
+    const profile = await loadProfile(client, userId, true)
+    const cart = enforceOrderBudget(summarizeCart(await readCart(client, userId, true), budget))
+    if (profile.order_budget !== budget) {
+      await client.query('UPDATE profiles SET order_budget = $1, cart_version = cart_version + 1 WHERE user_id = $2', [budget, userId])
+    }
+    return cart
+  })
 }
 
 async function writeCartItem(userId: string, rawDishId: unknown, rawQuantity: unknown, add: boolean) {
@@ -101,7 +123,7 @@ async function writeCartItem(userId: string, rawDishId: unknown, rawQuantity: un
 
     const lines = await readCart(client, userId, true)
     validateCart(lines, profile)
-    return summarizeCart(lines)
+    return enforceOrderBudget(summarizeCart(lines, profile.order_budget))
   })
 }
 
@@ -116,9 +138,9 @@ export function setCartQuantity(userId: string, id: unknown, quantity: unknown) 
 export async function removeCartItem(userId: string, rawDishId: unknown) {
   const id = dishId(rawDishId)
   return transaction(async (client) => {
-    await loadProfile(client, userId, true)
+    const profile = await loadProfile(client, userId, true)
     const { rowCount } = await client.query('DELETE FROM cart_items WHERE user_id = $1 AND dish_id = $2', [userId, id])
     if (rowCount) await advanceCartVersion(client, userId)
-    return summarizeCart(await readCart(client, userId))
+    return summarizeCart(await readCart(client, userId), profile.order_budget)
   })
 }
