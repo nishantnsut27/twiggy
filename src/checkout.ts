@@ -1,0 +1,127 @@
+import { isDeepStrictEqual } from 'node:util'
+import type { PoolClient } from 'pg'
+import { advanceCartVersion, readCart, summarizeCart, validateCart, type CartItem } from './cart'
+import { ApiError, uuid } from './http'
+import { loadProfile } from './profiles'
+import { transaction } from './transaction'
+
+const highTotal = 2000
+
+type Preview = {
+  id: string
+  cart_version: string
+  items: CartItem[]
+  total: string
+  expired: boolean
+  high_total_approved_at: Date | null
+  consumed_at: Date | null
+}
+
+function expiredConfirmation(): never {
+  throw new ApiError(409, 'confirmation_expired', 'This confirmation has expired. Preview the cart again.')
+}
+
+async function loadPreview(client: PoolClient, userId: string, confirmationId: string): Promise<Preview> {
+  const { rows: [preview] } = await client.query<Preview>(
+    `SELECT id, cart_version, items, total, high_total_approved_at, consumed_at, expires_at <= clock_timestamp() AS expired
+     FROM checkout_previews WHERE user_id = $1 AND id = $2`,
+    [userId, confirmationId],
+  )
+  if (!preview) throw new ApiError(404, 'confirmation_not_found', 'Confirmation not found.')
+  if (preview.consumed_at) throw new ApiError(409, 'confirmation_used', 'This confirmation has already been used.')
+  if (preview.expired) expiredConfirmation()
+  return preview
+}
+
+async function checkoutCart(client: PoolClient, userId: string, profile: Awaited<ReturnType<typeof loadProfile>>) {
+  const lines = await readCart(client, userId, true)
+  if (!lines.length) throw new ApiError(409, 'cart_empty', 'The cart is empty.')
+  validateCart(lines, profile, true)
+  return summarizeCart(lines)
+}
+
+async function confirmCurrentCart(client: PoolClient, userId: string, id: string) {
+  const profile = await loadProfile(client, userId, true)
+  const preview = await loadPreview(client, userId, id)
+  if (profile.cart_version !== preview.cart_version) {
+    throw new ApiError(409, 'confirmation_stale', 'The cart or profile changed. Preview the cart again.')
+  }
+
+  const cart = await checkoutCart(client, userId, profile)
+  if (String(cart.total) !== preview.total || !isDeepStrictEqual(cart.items, preview.items)) {
+    throw new ApiError(409, 'confirmation_stale', 'The cart or pricing changed. Preview the cart again.')
+  }
+  return { profile, preview, cart }
+}
+
+export async function previewCart(userId: string) {
+  return transaction(async (client) => {
+    const profile = await loadProfile(client, userId, true)
+    const cart = await checkoutCart(client, userId, profile)
+    const { rows: [preview] } = await client.query<{ id: string; expires_at: Date }>(
+      `INSERT INTO checkout_previews (user_id, cart_version, items, total) VALUES ($1, $2, $3::jsonb, $4)
+       RETURNING id, expires_at`,
+      [userId, profile.cart_version, JSON.stringify(cart.items), cart.total],
+    )
+    return {
+      confirmation_id: preview.id,
+      expires_at: preview.expires_at,
+      requires_additional_approval: cart.total > highTotal,
+      ...cart,
+    }
+  })
+}
+
+export async function approveHighTotal(userId: string, rawId: unknown, approve: unknown) {
+  if (approve !== true) throw new ApiError(400, 'approval_required', 'Explicit approval is required.')
+  const id = uuid(rawId, 'Confirmation ID')
+  return transaction(async (client) => {
+    const { cart } = await confirmCurrentCart(client, userId, id)
+    if (cart.total <= highTotal) {
+      throw new ApiError(409, 'approval_not_required', 'This total does not require additional approval.')
+    }
+    const result = await client.query(
+      `UPDATE checkout_previews SET high_total_approved_at = COALESCE(high_total_approved_at, clock_timestamp())
+       WHERE user_id = $1 AND id = $2 AND expires_at > clock_timestamp()`,
+      [userId, id],
+    )
+    if (!result.rowCount) expiredConfirmation()
+    return { confirmation_id: id, approved: true }
+  })
+}
+
+export async function placeOrder(userId: string, rawId: unknown) {
+  const id = uuid(rawId, 'Confirmation ID')
+  return transaction(async (client) => {
+    const { cart, preview, profile } = await confirmCurrentCart(client, userId, id)
+    if (cart.total > highTotal && !preview.high_total_approved_at) {
+      throw new ApiError(409, 'additional_approval_required', 'Approve the total above ₹2,000 before placing the order.')
+    }
+
+    const consumed = await client.query(
+      `UPDATE checkout_previews SET consumed_at = clock_timestamp()
+       WHERE user_id = $1 AND id = $2 AND consumed_at IS NULL AND expires_at > clock_timestamp()`,
+      [userId, id],
+    )
+    if (!consumed.rowCount) expiredConfirmation()
+
+    const { rows: [order] } = await client.query<{
+      id: string; status: 'PLACED'; placed_at: Date; cancelled_at: Date | null; city: string; address: string | null
+    }>(
+      `INSERT INTO orders (user_id, confirmation_id, total, city, address) VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, status, placed_at, cancelled_at, city, address`,
+      [userId, id, cart.total, profile.city, profile.address],
+    )
+    await client.query(
+      `INSERT INTO order_items (order_id, dish_id, dish_name, restaurant_id, restaurant_name, quantity, unit_price)
+       SELECT $1, dish_id, dish_name, restaurant_id, restaurant_name, quantity, unit_price
+       FROM jsonb_to_recordset($2::jsonb) AS item (
+         dish_id text, dish_name text, restaurant_id text, restaurant_name text, quantity integer, unit_price integer
+       )`,
+      [order.id, JSON.stringify(cart.items)],
+    )
+    await client.query('DELETE FROM cart_items WHERE user_id = $1', [userId])
+    await advanceCartVersion(client, userId)
+    return { ...order, ...cart }
+  })
+}
