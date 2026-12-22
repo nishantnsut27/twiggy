@@ -9,7 +9,8 @@
     "check:data": "node scripts/check-data.mjs",
     "seed": "node --env-file-if-exists=.env --import tsx src/seed.ts",
     "start": "node --env-file-if-exists=.env --import tsx src/server.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && vite build"
   },
   "dependencies": {
     "express": "^5.3.0",
