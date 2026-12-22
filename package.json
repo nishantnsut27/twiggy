@@ -8,6 +8,7 @@
   "scripts": {
     "check:data": "node scripts/check-data.mjs",
     "seed": "node --env-file-if-exists=.env --import tsx src/seed.ts",
+    "start": "node --env-file-if-exists=.env --import tsx src/server.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
