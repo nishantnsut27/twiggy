@@ -100,7 +100,7 @@ async function verifyCatalogue() {
        (SELECT count(*)::int FROM dishes) AS dishes,
        (SELECT count(*)::int FROM schema_migrations) AS migrations`,
   )
-  assert.deepEqual(counts, { restaurants: 120, dishes: 3000, migrations: 1 })
+  assert.deepEqual(counts, { restaurants: 120, dishes: 3000, migrations: 2 })
   assert.equal((await request('GET', '/api/restaurants')).length, 120)
   const pune = await request('GET', '/api/restaurants?city=pune')
   assert.equal(pune.length, 20)
@@ -196,6 +196,42 @@ async function verifySearch(user, fixture) {
   assert.deepEqual(await request('GET', '/api/search?max_eta=0', { token }), [])
   await request('GET', '/api/search?max_price=5&max_price=9', { token, status: 400, code: 'invalid_input' })
   console.log('Combined same-dish search, budget default, explicit coordinates and city ETA passed.')
+}
+
+async function verifyOrderBudget(f) {
+  const token = await evalUser()
+  const budget = (value, options = {}) =>
+    request('PUT', '/api/cart/budget', { token, body: { order_budget: value }, ...options })
+  const rejected = { status: 409, code: 'order_budget_exceeded' }
+  try {
+    await setPrice(f.veg, 180)
+    await setPrice(f.regularVeg, 121)
+    await budget(300)
+    await add(token, f.veg)
+    await setQuantity(token, f.veg, 2, rejected)
+    await add(token, f.regularVeg, 1, rejected)
+    assert.equal((await cart(token)).total, 180)
+    await budget(179, rejected)
+    assert.equal((await cart(token)).order_budget, 300)
+    const old = await preview(token)
+    await budget(180)
+    await place(token, old.confirmation_id, 409, 'confirmation_stale')
+    const exact = await preview(token)
+    await setPrice(f.veg, 181)
+    await preview(token, 409, 'order_budget_exceeded')
+    await place(token, exact.confirmation_id, 409, 'order_budget_exceeded')
+    await setPrice(f.veg, 180)
+    await place(token, exact.confirmation_id)
+    assert.deepEqual(await cart(token), { items: [], total: 0 })
+    await budget(0)
+    await add(token, f.veg, 1, rejected)
+    await budget(null)
+    await add(token, f.veg)
+  } finally {
+    await setPrice(f.veg, f.veg.price)
+    await setPrice(f.regularVeg, f.regularVeg.price)
+  }
+  console.log('Whole-order budget, rollback, stale previews, repricing and reset passed.')
 }
 
 async function verifyCart(user, other, f) {
@@ -301,7 +337,7 @@ async function verifyOrderFlow(user, other, f) {
   await db.query('ALTER TABLE order_items ADD CONSTRAINT phase2_reject_items CHECK (false) NOT VALID')
   await place(user, high.confirmation_id, 500, 'commerce_unavailable')
   const { rows: [rollback] } = await db.query(
-    'SELECT consumed_at, (SELECT count(*)::int FROM orders) AS orders FROM checkout_previews WHERE id = $1',
+    'SELECT consumed_at, (SELECT count(*)::int FROM orders WHERE confirmation_id = $1) AS orders FROM checkout_previews WHERE id = $1',
     [high.confirmation_id],
   )
   assert.deepEqual(rollback, { consumed_at: null, orders: 0 })
@@ -322,7 +358,10 @@ async function verifyOrderFlow(user, other, f) {
   assert(results.filter((result) => result.status === 409)
     .every((result) => ['confirmation_used', 'confirmation_stale'].includes(result.body.code)))
   const highOrder = results.find((result) => result.status === 201).body
-  const { rows: [{ count }] } = await db.query('SELECT count(*)::int AS count FROM orders')
+  const { rows: [{ count }] } = await db.query(
+    'SELECT count(*)::int AS count FROM orders WHERE confirmation_id IN ($1, $2)',
+    [high.confirmation_id, competing.confirmation_id],
+  )
   assert.equal(count, 1)
   assert.deepEqual(await cart(user), { items: [], total: 0 })
   assert.deepEqual(await cart(other), { items: [], total: 0 })
@@ -381,6 +420,7 @@ try {
   assert.notEqual(first, second)
   assert.deepEqual(await request('GET', '/api/profile', { token: first }), await request('GET', '/api/profile', { token: second }))
   const f = await fixtures()
+  await verifyOrderBudget(f)
   await verifySearch(first, f.veg)
   await verifyCart(first, second, f)
   await verifyConfirmations(first, second, f)
