@@ -11,7 +11,8 @@
     "start": "node --env-file-if-exists=.env --import tsx src/server.ts",
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && vite build",
-    "migrate": "node --env-file-if-exists=.env --import tsx src/migrate.ts"
+    "migrate": "node --env-file-if-exists=.env --import tsx src/migrate.ts",
+    "check:commerce": "node --env-file-if-exists=.env scripts/check-commerce.mjs"
   },
   "dependencies": {
     "argon2": "^0.45.3",

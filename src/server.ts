@@ -1,6 +1,7 @@
 import express from 'express'
 import { resolve } from 'node:path'
 import { pool } from './db'
+import { commerceApi } from './commerce-api'
 
 const app = express()
 app.get('/api/restaurants', async (req, res) => {
@@ -30,10 +31,14 @@ app.get('/api/restaurants/:id/menu', async (req, res) => {
     [id, diet ?? null])
   res.json(menu.rows)
 })
+app.use('/api', commerceApi)
 app.use(express.static(resolve('dist')))
 app.use(((error, _req, res, _next) => {
   console.error(error.message)
   res.status(500).json({ error: 'Catalogue temporarily unavailable.' })
 }) as express.ErrorRequestHandler)
 const port = Number(process.env.PORT || 3000)
-app.listen(port, () => console.log('Twiggy catalogue on port', port))
+const server = app.listen(port, () => {
+  const address = server.address()
+  console.log('Twiggy catalogue on port', typeof address === 'object' && address ? address.port : port)
+})

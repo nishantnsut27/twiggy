@@ -1,0 +1,33 @@
+import express, { type ErrorRequestHandler } from 'express'
+import { accountRoutes } from './account-routes'
+import { cartRoutes } from './cart-routes'
+import { checkoutRoutes } from './checkout-routes'
+import { evalRoutes } from './eval-routes'
+import { ApiError } from './http'
+import { orderRoutes } from './order-routes'
+import { searchRoutes } from './search-routes'
+
+export const commerceApi = express.Router()
+
+commerceApi.use((_req, res, next) => {
+  res.set('Cache-Control', 'no-store')
+  next()
+})
+commerceApi.use(express.json({ limit: '16kb' }))
+commerceApi.use(accountRoutes, evalRoutes, searchRoutes, cartRoutes, checkoutRoutes, orderRoutes)
+
+const handleError: ErrorRequestHandler = (error, _req, res, next) => {
+  if (res.headersSent) return next(error)
+  if (error instanceof ApiError) {
+    if (error.code === 'invalid_token') res.set('WWW-Authenticate', 'Bearer')
+    res.status(error.status).json({ code: error.code, error: error.message })
+    return
+  }
+  if ([400, 413, 415].includes(error?.status)) {
+    res.status(error.status).json({ code: 'invalid_body', error: 'Could not read the JSON body.' })
+    return
+  }
+  console.error('Commerce request failed:', error?.code ?? error?.name ?? 'unknown error')
+  res.status(500).json({ code: 'commerce_unavailable', error: 'Commerce temporarily unavailable.' })
+}
+commerceApi.use(handleError)
