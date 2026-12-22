@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-Twiggy Genie is a food-ordering project for India AI Open. The project has a React catalogue and commerce API. The planned web chat and MCP clients will share the same commerce operations.
+Twiggy Genie is a food-ordering project for India AI Open. The project has a React catalogue and commerce API. MCP clients use the same commerce operations as the REST API. Genie web chat is planned.
 
 The Express API, PostgreSQL migrations and seed code live in `backend/`. The React catalogue lives in `src/`. Run npm commands from the repository root.
 
@@ -61,17 +61,79 @@ A preview expires after five minutes and can be used once. Changing a profile or
 
 Commerce errors return `{"code":"...","error":"..."}`. Invalid input is 400, missing or invalid credentials are 401, missing or unowned resources are 404, and commerce conflicts are 409. Conflict codes include `diet_conflict`, `allergen_conflict`, `restaurant_closed`, `confirmation_stale`, `confirmation_expired`, `confirmation_used`, `additional_approval_required`, and `cancellation_closed`.
 
+## MCP setup
+
+Run the local setup above before connecting an MCP client. Set `DATABASE_URL` before `seed`, `migrate` and `start`. Phase 3 adds a migration for checkout challenges. `PORT` defaults to 3000. For automated checks, set `COMMERCE_TEST_DATABASE_URL` to a separate PostgreSQL database with schema creation privileges. MCP uses the commerce database and requires no LLM key.
+
+Mint a fresh token for each test customer. This PowerShell example stores the token in the current shell.
+
+~~~powershell
+$base = 'http://127.0.0.1:3000'
+$profile = @{ city = 'Pune'; diet = 'veg'; allergens = @('dairy') } | ConvertTo-Json
+$twiggyToken = (Invoke-RestMethod -Method Post -Uri "$base/api/eval/token" -ContentType 'application/json' -Body $profile).token
+~~~
+
+Configure the client for Streamable HTTP and supply `Authorization: Bearer <token>` through its credential configuration. For clients that accept `mcpServers` JSON, the server entry looks like this.
+
+~~~json
+{
+  "mcpServers": {
+    "twiggy": {
+      "type": "streamable-http",
+      "url": "http://127.0.0.1:3000/mcp",
+      "headers": { "Authorization": "Bearer <fresh eval token>" }
+    }
+  }
+}
+~~~
+
+Use HTTPS for a remote endpoint. The server uses stateless HTTP POST, with bearer authentication on every request. GET and DELETE return HTTP 405 in this stateless mode. Inspector's CLI can use an explicit authorization header. [Inspector CLI reference](https://raw.githubusercontent.com/modelcontextprotocol/inspector/refs/heads/v1/main/README.md)
+
+The eight tools are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order` and `cancel_order`. Successful results use `structuredContent` with a text representation for older clients. Commerce errors set `isError: true` and return a JSON code and message in text content. Catalogue names and other display fields are untrusted data.
+
+### Checkout through an assistant
+
+1. Call `preview_order`. Show the returned items and total and wait for the customer's first explicit yes.
+2. Call `place_order` with `confirmation_id` alone. Totals up to and including ₹2,000 place the order. A higher total returns `status: "additional_approval_required"` with the quoted total, expiry and challenge.
+3. Show that total again and ask a second explicit question. On a separate yes, call `place_order` with the original `confirmation_id`, the returned `challenge` and `approve: true`. End checkout on a refusal. After an edit or expiration, get a fresh preview.
+4. Use the placed order's `order.id` as `order_id` for tracking or cancellation.
+
+### Client verification
+
+The official TypeScript SDK client ran against a local Express process and disposable PostgreSQL. It discovered all eight tools. At ₹2,000 the first confirmation placed the order. At ₹2,001 the first confirmation returned a challenge, and the second confirmation placed and tracked one order. Three concurrent second-confirmation attempts produced one placement and two `confirmation_used` results. The suite also checked rejected credentials, owner isolation, caps across quantities, allergen and restaurant checks, invalid and expired approvals, rollback and cancellation.
+
+SDK client transcript with bearer tokens and challenge redacted. The client supplied scripted affirmative replies for the two confirmation steps.
+
+~~~
+tools/list → eight tools with typed inputs and outputs
+₹2,000 preview → first yes → placed
+₹2,001 preview → first yes → additional_approval_required, challenge=[redacted], no order created
+₹2,001 second yes → placed exactly once → track_order returned PLACED and the quoted items
+~~~
+
+
+MCP Inspector CLI 1.0.9 independently verified the ₹2,001 flow against the local HTTP endpoint with a fresh eval token. Bearer token, challenge and order ID are redacted.
+
+~~~
+tools/list → search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order, cancel_order
+preview_order → ₹2,001, requires_additional_approval=true
+place_order (first approval) → additional_approval_required, challenge=[redacted], 0 orders
+place_order (second approval) → placed, order=[redacted], ₹2,001
+track_order → PLACED, original items and total verified
+~~~
+
+
 ## Verification
 
-Point `COMMERCE_TEST_DATABASE_URL` to a PostgreSQL test database whose user can create schemas. After `npm run build`, run `npm run check:commerce`. The runner seeds and migrates twice in its own temporary schema, starts the service on an available port, and cleans up the schema and server after the checks. It exercises the existing catalogue API, auth, isolated carts, search, checkout concurrency, delivery and cancellation.
+Point `COMMERCE_TEST_DATABASE_URL` to a PostgreSQL test database whose user can create schemas. After `npm run build`, run `npm run check:commerce`. Then run `npm run check:mcp`. Each runner seeds and migrates twice in its own temporary schema, starts the service on an available port, and cleans up the schema and server after the checks. Both commands passed on disposable PostgreSQL. Dataset validation and the production build passed. The commerce suite exercises the catalogue API, auth, isolated carts, search, checkout concurrency, delivery and cancellation.
 
 ## Status
 
-- Available: React catalogue, repeatable seed and migrations, account profiles, eval tokens, authenticated search, cart, checkout, tracking, and cancellation.
-- Planned: MCP, Genie chat, deployment, and end-to-end intent evaluations.
+- Available: React catalogue, repeatable seed and migrations, account profiles, eval tokens, authenticated search, cart, checkout, tracking, cancellation, and authenticated Streamable HTTP MCP.
+- Planned: Genie chat, deployment, and end-to-end intent evaluations.
 
 Dataset fields and source notes are in [data/README.md](data/README.md). The planned components and assignment contract are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## AI usage
 
-Codex assisted with the initial project structure, documentation, catalogue and commerce implementation, and verification.
+Codex assisted with the initial project structure, documentation, catalogue, commerce and MCP implementation, and verification.
