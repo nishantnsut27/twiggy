@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { PoolClient } from 'pg'
 import { enforceOrderBudget, readCart, summarizeCart, validateCart, type CartItem } from './cart'
@@ -13,6 +14,7 @@ type Preview = {
   items: CartItem[]
   total: string
   expired: boolean
+  mcp_approval_challenge: string | null
   high_total_approved_at: Date | null
   consumed_at: Date | null
 }
@@ -23,7 +25,7 @@ function expiredConfirmation(): never {
 
 async function loadPreview(client: PoolClient, userId: string, confirmationId: string): Promise<Preview> {
   const { rows: [preview] } = await client.query<Preview>(
-    `SELECT id, cart_version, items, total, high_total_approved_at, consumed_at, expires_at <= clock_timestamp() AS expired
+    `SELECT id, cart_version, items, total, high_total_approved_at, consumed_at, mcp_approval_challenge, expires_at <= clock_timestamp() AS expired
      FROM checkout_previews WHERE user_id = $1 AND id = $2`,
     [userId, confirmationId],
   )
@@ -80,48 +82,90 @@ export async function approveHighTotal(userId: string, rawId: unknown, approve: 
     if (cart.total <= highTotal) {
       throw new ApiError(409, 'approval_not_required', 'This total does not require additional approval.')
     }
-    const result = await client.query(
-      `UPDATE checkout_previews SET high_total_approved_at = COALESCE(high_total_approved_at, clock_timestamp())
-       WHERE user_id = $1 AND id = $2 AND expires_at > clock_timestamp()`,
-      [userId, id],
-    )
-    if (!result.rowCount) expiredConfirmation()
+    await recordHighTotalApproval(client, userId, id)
     return { confirmation_id: id, approved: true }
   })
+}
+
+async function recordHighTotalApproval(client: PoolClient, userId: string, id: string) {
+  const result = await client.query(
+    `UPDATE checkout_previews SET high_total_approved_at = COALESCE(high_total_approved_at, clock_timestamp())
+     WHERE user_id = $1 AND id = $2 AND expires_at > clock_timestamp()`,
+    [userId, id],
+  )
+  if (!result.rowCount) expiredConfirmation()
+}
+
+type ConfirmedCart = Awaited<ReturnType<typeof confirmCurrentCart>>
+
+async function placeConfirmedCart(client: PoolClient, userId: string, id: string, { cart, profile }: ConfirmedCart) {
+  const consumed = await client.query(
+    `UPDATE checkout_previews SET consumed_at = clock_timestamp(), mcp_approval_challenge = NULL
+     WHERE user_id = $1 AND id = $2 AND consumed_at IS NULL AND expires_at > clock_timestamp()`,
+    [userId, id],
+  )
+  if (!consumed.rowCount) expiredConfirmation()
+
+  const { rows: [order] } = await client.query<{
+    id: string; status: 'PLACED'; placed_at: Date; cancelled_at: Date | null; city: string; address: string | null
+  }>(
+    `INSERT INTO orders (user_id, confirmation_id, total, city, address) VALUES ($1, $2, $3, $4, $5)
+     RETURNING id, status, placed_at, cancelled_at, city, address`,
+    [userId, id, cart.total, profile.city, profile.address],
+  )
+  await client.query(
+    `INSERT INTO order_items (order_id, dish_id, dish_name, restaurant_id, restaurant_name, quantity, unit_price)
+     SELECT $1, dish_id, dish_name, restaurant_id, restaurant_name, quantity, unit_price
+     FROM jsonb_to_recordset($2::jsonb) AS item (
+       dish_id text, dish_name text, restaurant_id text, restaurant_name text, quantity integer, unit_price integer
+     )`,
+    [order.id, JSON.stringify(cart.items)],
+  )
+  await client.query('DELETE FROM cart_items WHERE user_id = $1', [userId])
+  await client.query('UPDATE profiles SET order_budget = NULL, cart_version = cart_version + 1 WHERE user_id = $1', [userId])
+  return { ...order, ...cart }
 }
 
 export async function placeOrder(userId: string, rawId: unknown) {
   const id = uuid(rawId, 'Confirmation ID')
   return transaction(async (client) => {
-    const { cart, preview, profile } = await confirmCurrentCart(client, userId, id)
-    if (cart.total > highTotal && !preview.high_total_approved_at) {
+    const current = await confirmCurrentCart(client, userId, id)
+    if (current.cart.total > highTotal && !current.preview.high_total_approved_at) {
       throw new ApiError(409, 'additional_approval_required', 'Approve the total above ₹2,000 before placing the order.')
     }
+    return placeConfirmedCart(client, userId, id, current)
+  })
+}
 
-    const consumed = await client.query(
-      `UPDATE checkout_previews SET consumed_at = clock_timestamp()
-       WHERE user_id = $1 AND id = $2 AND consumed_at IS NULL AND expires_at > clock_timestamp()`,
-      [userId, id],
-    )
-    if (!consumed.rowCount) expiredConfirmation()
-
-    const { rows: [order] } = await client.query<{
-      id: string; status: 'PLACED'; placed_at: Date; cancelled_at: Date | null; city: string; address: string | null
-    }>(
-      `INSERT INTO orders (user_id, confirmation_id, total, city, address) VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, status, placed_at, cancelled_at, city, address`,
-      [userId, id, cart.total, profile.city, profile.address],
-    )
-    await client.query(
-      `INSERT INTO order_items (order_id, dish_id, dish_name, restaurant_id, restaurant_name, quantity, unit_price)
-       SELECT $1, dish_id, dish_name, restaurant_id, restaurant_name, quantity, unit_price
-       FROM jsonb_to_recordset($2::jsonb) AS item (
-         dish_id text, dish_name text, restaurant_id text, restaurant_name text, quantity integer, unit_price integer
-       )`,
-      [order.id, JSON.stringify(cart.items)],
-    )
-    await client.query('DELETE FROM cart_items WHERE user_id = $1', [userId])
-    await client.query('UPDATE profiles SET order_budget = NULL, cart_version = cart_version + 1 WHERE user_id = $1', [userId])
-    return { ...order, ...cart }
+export async function placeMcpOrder(
+  userId: string,
+  rawId: unknown,
+  { challenge, approve }: { challenge?: string; approve?: boolean },
+) {
+  const id = uuid(rawId, 'Confirmation ID')
+  return transaction(async (client) => {
+    const current = await confirmCurrentCart(client, userId, id)
+    const { cart, preview } = current
+    const initialAttempt = challenge === undefined && approve === undefined
+    if (cart.total > highTotal) {
+      if (initialAttempt) {
+        const { rows: [pending] } = await client.query<{ challenge: string; expires_at: Date }>(
+          `UPDATE checkout_previews SET mcp_approval_challenge = COALESCE(mcp_approval_challenge, $3)
+           WHERE user_id = $1 AND id = $2 AND expires_at > clock_timestamp()
+           RETURNING mcp_approval_challenge AS challenge, expires_at`,
+          [userId, id, randomUUID()],
+        )
+        if (!pending) expiredConfirmation()
+        return { status: 'additional_approval_required' as const, confirmation_id: preview.id, total: cart.total, ...pending }
+      }
+      if (approve !== true || !challenge || challenge.toLowerCase() !== preview.mcp_approval_challenge) {
+        throw new ApiError(409, 'invalid_approval_challenge', 'A valid challenge and explicit second approval are required.')
+      }
+      await recordHighTotalApproval(client, userId, id)
+    } else if (!initialAttempt) {
+      throw new ApiError(409, 'approval_not_required', 'Use only the confirmation ID for this total.')
+    }
+    const order = await placeConfirmedCart(client, userId, id, current)
+    return { status: 'placed' as const, confirmation_id: preview.id, total: order.total, order }
   })
 }
