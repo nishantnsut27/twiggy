@@ -5,3 +5,10 @@ node_modules/
 coverage/
 dist/
 *.log
+
+# Local project planning
+/PRD.md
+/phase.md
+/sofar.md
+/agent.md
+/prompt/
