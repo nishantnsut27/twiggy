@@ -13,7 +13,8 @@
     "build": "npm run typecheck && vite build",
     "migrate": "node --env-file-if-exists=.env --import tsx backend/migrate.ts",
     "check:commerce": "node --env-file-if-exists=.env scripts/check-commerce.mjs",
-    "check:mcp": "node --env-file-if-exists=.env scripts/check-mcp.mjs"
+    "check:mcp": "node --env-file-if-exists=.env scripts/check-mcp.mjs",
+    "check:genie": "node --env-file-if-exists=.env --import tsx scripts/check-genie.mjs"
   },
   "dependencies": {
     "@fontsource-variable/anek-latin": "^5.3.1",
