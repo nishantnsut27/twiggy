@@ -10,6 +10,11 @@ export const rupees = new Intl.NumberFormat('en-IN', {
   maximumFractionDigits: 0,
 })
 
+// A menu can list one name at several prices, so the price says which dish is meant.
+export function orderMessage(dish: { name: string; price: number }, restaurant: string) {
+  return `Add the ${rupees.format(dish.price)} ${dish.name} from ${restaurant}`
+}
+
 type Restaurant = { id: string; name: string; city: string; cuisine: string; is_open: boolean; rating: number; open_hours: string }
 type Dish = {
   id: string; name: string; price: number; veg_type: keyof typeof dietLabels; prep_minutes: number; spice_level: number; rating: number
@@ -56,11 +61,12 @@ function ListMessage({ text, action, onAction }: { text: string; action?: string
   )
 }
 
-function Menu({ restaurant, regionRef, diet, onDietChange }: {
+function Menu({ restaurant, regionRef, diet, onDietChange, onAskGenie }: {
   restaurant: Restaurant
   regionRef: RefObject<HTMLElement | null>
   diet: string
   onDietChange: (diet: string) => void
+  onAskGenie: (message: string) => void
 }) {
   const query = diet ? `?veg_type=${diet}` : ''
   const { result: menu, retry } = useList<Dish>(`/api/restaurants/${restaurant.id}/menu${query}`)
@@ -103,6 +109,10 @@ function Menu({ restaurant, regionRef, diet, onDietChange }: {
               <h4>{dish.name}</h4>
               <p className="dish-price">{rupees.format(dish.price)}</p>
               <p className="dish-details">{dish.prep_minutes} min prep · Spice {dish.spice_level}/5 · Rated {dish.rating}</p>
+              {restaurant.is_open && (
+                <button className="dish-order" type="button" aria-label={`Ask Genie for ${dish.name}, ${rupees.format(dish.price)}`}
+                  onClick={() => onAskGenie(orderMessage(dish, restaurant.name))}>Ask Genie</button>
+              )}
             </article>
           ))}
         </div>
@@ -111,9 +121,10 @@ function Menu({ restaurant, regionRef, diet, onDietChange }: {
   )
 }
 
-export function Catalogue({ city, onCityChange }: {
+export function Catalogue({ city, onCityChange, onAskGenie }: {
   city: string
   onCityChange: (city: string) => void
+  onAskGenie: (message: string) => void
 }) {
   const [selected, setSelected] = useState('')
   const [diet, setDiet] = useState('')
@@ -173,7 +184,7 @@ export function Catalogue({ city, onCityChange }: {
         )}
       </section>
       {current && <Menu key={current.id} restaurant={current} regionRef={menuRegion} diet={diet}
-        onDietChange={setDiet} />}
+        onDietChange={setDiet} onAskGenie={onAskGenie} />}
     </main>
   )
 }
