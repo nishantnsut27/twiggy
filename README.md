@@ -1,8 +1,8 @@
 # Twiggy Genie
 
-Twiggy Genie is a food-ordering project for India AI Open. The project has a React catalogue and commerce API. MCP clients use the same commerce operations as the REST API. Genie web chat is planned.
+Twiggy Genie is a food-ordering project for India AI Open. It has a React catalogue, a commerce API, an authenticated MCP server and Genie, a web chat that orders through the same MCP tools.
 
-The Express API, PostgreSQL migrations and seed code live in `backend/`. The React catalogue lives in `src/`. Run npm commands from the repository root.
+The Express API, PostgreSQL migrations and seed code live in `backend/`. The chat agent lives in `backend/genie/`. The React app lives in `src/`. Run npm commands from the repository root.
 
 ## Local setup
 
@@ -26,6 +26,32 @@ Open [the local catalogue](http://localhost:3000). Select a city, choose a resta
 - `GET /api/restaurants/R001/menu?veg_type=veg` lists vegetarian dishes at R001. Supported values are `veg`, `egg` and `nonveg`. Omit the filter for the full menu.
 - Unmatched filters return an empty JSON array. An unknown restaurant ID returns HTTP 404.
 
+## Genie chat
+
+Open [Genie](http://localhost:3000/#genie), then create an account, log in or choose **Try a demo account**. Ask for food in English or Hinglish. The chat shows each tool call with its arguments, result and duration. The cart panel follows the tool responses.
+
+When Genie names dishes from a search, each one appears as a card with an **Add** button. **Ask Genie** next to a catalogue dish opens the chat with that request typed in, ready to send.
+
+The brass tiffin beside the chat is a Three.js scene of the real cart: one tier for each dish up to four, an open lid while the order is open, and a closed lid once it is placed. It loads after the page, stops drawing when nothing changes, and shows without animation when reduced motion is on. Browsers without a GPU get a still picture.
+
+Genie needs at least one Groq API key. Without one, the rest of the app works and chat returns HTTP 503.
+
+| Variable | Purpose |
+|---|---|
+| `GROQ_API_KEYS` | One or more [Groq API keys](https://console.groq.com/keys), separated by commas. Server only. |
+| `GROQ_MODEL` | Optional. Defaults to `openai/gpt-oss-120b`. `openai/gpt-oss-20b` accepts the same settings. |
+| `GROQ_BASE_URL` | Optional. The automated checks use it to point at a fake model. |
+
+**Key rotation.** Each model request starts with the key that worked last. If it fails for any reason before text reaches the customer, the next key is tried. A key that returns 429 rests for the time in `retry-after`, and a rejected key (401 or 403) rests for ten minutes. If every key fails, Genie waits up to 25 seconds, tries once more and then offers a retry. Logs name keys by position and never print them. Groq applies rate limits to the [organization](https://console.groq.com/docs/rate-limits), so keys from one organization share a quota. Rotation between them helps when a key is revoked, but does not raise the limit.
+
+| Route | Behavior |
+|---|---|
+| `GET /api/genie/conversation` | Read the conversation, any open checkout and whether a turn is running. |
+| `POST /api/genie/messages` | Send `{"message":"...","message_id":"<uuid>"}` and read server-sent events. Repeating an unfinished `message_id` resumes it. A finished one never runs again. |
+| `DELETE /api/genie/conversation` | Start a new conversation. The cart and orders stay. |
+
+The Yes button also sends `confirmation: {"id":"...","stage":"first"}`. Events are `text`, `tool`, `cart`, `profile`, `checkout`, `order`, `error` and `done`. A message can have 1,000 characters. A turn can use 8 model calls, 12 tool calls and 90 seconds, and each customer can run one turn at a time.
+
 ## Commerce API
 
 Each successful signup, login, or eval token request returns `{"token":"..."}`. Use it as `Authorization: Bearer <token>` on private routes. Tokens expire after 24 hours.
@@ -37,7 +63,7 @@ Each successful signup, login, or eval token request returns `{"token":"..."}`. 
 | `POST /api/eval/token` | `{"diet":"veg","allergens":["peanut"],"city":"Pune","budget":500}`. Every call creates an independent account. |
 | `GET /api/profile` | Read the authenticated profile. |
 | `PATCH /api/profile` | Update any subset of the profile fields. |
-| `GET /api/search` | Search the profile city with optional `cuisine`, `diet`, `max_price`, `min_rating` and `max_eta` query parameters. |
+| `GET /api/search` | Search the profile city with optional `query`, `cuisine`, `diet`, `max_price`, `min_rating`, `max_eta`, `min_spice` and `max_spice` query parameters. |
 | `PUT /api/cart/budget` | Set an explicit whole-order limit with `{"order_budget":300}`. Send `null` to clear it. |
 | `GET /api/cart` | Return the authenticated cart items and total in rupees. |
 | `POST /api/cart/items` | Add `{"dish_id":"D0001","quantity":1}` to the existing line quantity. Use a dish in the profile city. |
@@ -51,7 +77,7 @@ Each successful signup, login, or eval token request returns `{"token":"..."}`. 
 
 Profiles accept `city`, `diet`, `allergens`, `budget`, `address` and `location` as `{"lat":18.52,"lng":73.86}`. City and diet are required for creation. Use any seeded city and one of `veg`, `eggetarian`, `jain` or `nonveg`. Allergen names are `dairy`, `egg`, `gluten`, `peanut`, `shellfish`, `soy` and `tree_nut`. Set optional address, location or budget to `null` to clear it. Changing city clears the previous coordinates unless replacement coordinates are supplied.
 
-Search returns matching restaurants with their matching dishes. All dish criteria apply to the same dish, and the account's dietary and allergen restrictions always apply. `min_rating` is the minimum dish rating. `max_price` defaults to the profile's per-dish budget when present. An explicit `max_price` overrides that search default. Search can return closed restaurants with `is_open: false`. Checkout requires each restaurant to be open.
+Search returns matching restaurants with their matching dishes. All dish criteria apply to the same dish, and the account's dietary and allergen restrictions always apply. `query` matches words in a dish or restaurant name. Spice runs from 0 to 5. `min_rating` is the minimum dish rating. `max_price` defaults to the profile's per-dish budget when present. An explicit `max_price` overrides that search default. Search can return closed restaurants with `is_open: false`. Checkout requires each restaurant to be open.
 
 The delivery ETA is dish prep time plus straight-line travel at 20 km/h, rounded up to the next minute. A city-only profile uses the arithmetic mean of the seeded restaurant coordinates in that city. `max_eta` is in whole minutes. These are simulation estimates.
 
@@ -63,7 +89,7 @@ Commerce errors return `{"code":"...","error":"..."}`. Invalid input is 400, mis
 
 ## MCP setup
 
-Run the local setup above before connecting an MCP client. Set `DATABASE_URL` before `seed`, `migrate` and `start`. Phase 3 adds a migration for checkout challenges. `PORT` defaults to 3000. For automated checks, set `COMMERCE_TEST_DATABASE_URL` to a separate PostgreSQL database with schema creation privileges. MCP uses the commerce database and requires no LLM key.
+Run the local setup above before connecting an MCP client. Set `DATABASE_URL` before `seed`, `migrate` and `start`. `PORT` defaults to 3000. For automated checks, set `COMMERCE_TEST_DATABASE_URL` to a separate PostgreSQL database with schema creation privileges. MCP uses the commerce database and requires no LLM key.
 
 Mint a fresh token for each test customer. This PowerShell example stores the token in the current shell.
 
@@ -89,7 +115,7 @@ Configure the client for Streamable HTTP and supply `Authorization: Bearer <toke
 
 Use HTTPS for a remote endpoint. The server uses stateless HTTP POST, with bearer authentication on every request. GET and DELETE return HTTP 405 in this stateless mode. Inspector's CLI can use an explicit authorization header. [Inspector CLI reference](https://raw.githubusercontent.com/modelcontextprotocol/inspector/refs/heads/v1/main/README.md)
 
-The eight tools are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order` and `cancel_order`. Successful results use `structuredContent` with a text representation for older clients. Commerce errors set `isError: true` and return a JSON code and message in text content. Catalogue names and other display fields are untrusted data.
+The tools are `search_restaurants`, `get_menu`, `add_to_cart`, `update_cart`, `view_cart`, `preview_order`, `place_order`, `track_order` and `cancel_order`. `add_to_cart` adds units. `update_cart` sets final quantities for several lines in one all-or-nothing change, so a swap that fails leaves the cart intact, and quantity 0 removes a line. Successful results use `structuredContent` with a text representation for older clients. Commerce errors set `isError: true` and return a JSON code and message in text content. Catalogue names and other display fields are untrusted data.
 
 ### Checkout through an assistant
 
@@ -100,19 +126,19 @@ The eight tools are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`
 
 ### Client verification
 
-The official TypeScript SDK client ran against a local Express process and disposable PostgreSQL. It discovered all eight tools. At ₹2,000 the first confirmation placed the order. At ₹2,001 the first confirmation returned a challenge, and the second confirmation placed and tracked one order. Three concurrent second-confirmation attempts produced one placement and two `confirmation_used` results. The suite also checked rejected credentials, owner isolation, caps across quantities, allergen and restaurant checks, invalid and expired approvals, rollback and cancellation.
+The official TypeScript SDK client ran against a local Express process and disposable PostgreSQL. It discovered all nine tools. At ₹2,000 the first confirmation placed the order. At ₹2,001 the first confirmation returned a challenge, and the second confirmation placed and tracked one order. Three concurrent second-confirmation attempts produced one placement and two `confirmation_used` results. The suite also checked rejected credentials, owner isolation, caps across quantities, allergen and restaurant checks, invalid and expired approvals, rollback and cancellation.
 
 SDK client transcript with bearer tokens and challenge redacted. The client supplied scripted affirmative replies for the two confirmation steps.
 
 ~~~
-tools/list → eight tools with typed inputs and outputs
+tools/list → nine tools with typed inputs and outputs
 ₹2,000 preview → first yes → placed
 ₹2,001 preview → first yes → additional_approval_required, challenge=[redacted], no order created
 ₹2,001 second yes → placed exactly once → track_order returned PLACED and the quoted items
 ~~~
 
 
-MCP Inspector CLI 1.0.9 independently verified the ₹2,001 flow against the local HTTP endpoint with a fresh eval token. Bearer token, challenge and order ID are redacted.
+Before `update_cart` was added, MCP Inspector CLI 1.0.9 independently verified the ₹2,001 flow against the local HTTP endpoint with a fresh eval token. Bearer token, challenge and order ID are redacted.
 
 ~~~
 tools/list → search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order, cancel_order
@@ -125,15 +151,31 @@ track_order → PLACED, original items and total verified
 
 ## Verification
 
-Point `COMMERCE_TEST_DATABASE_URL` to a PostgreSQL test database whose user can create schemas. After `npm run build`, run `npm run check:commerce`. Then run `npm run check:mcp`. Each runner seeds and migrates twice in its own temporary schema, starts the service on an available port, and cleans up the schema and server after the checks. Both commands passed on disposable PostgreSQL. Dataset validation and the production build passed. The commerce suite exercises the catalogue API, auth, isolated carts, search, checkout concurrency, delivery and cancellation.
+Point `COMMERCE_TEST_DATABASE_URL` to a PostgreSQL test database whose user can create schemas. After `npm run build`, run `npm run check:commerce`. Then run `npm run check:mcp` and `npm run check:genie`. The three can run at the same time. Each runner seeds and migrates twice in its own temporary schema, starts the service on an available port, and cleans up the schema and server after the checks. All three passed on disposable PostgreSQL. Dataset validation and the production build passed. The commerce suite exercises the catalogue API, auth, isolated carts, search, checkout concurrency, delivery and cancellation.
+
+`npm run check:genie` needs no provider key. It runs the real server and Groq client against a scripted fake model that streams in Groq's format. It passed for:
+
+- Quantity edits, atomic swaps, and cart and order events that match the tool responses.
+- A model that tries to call `place_order`, add an allergen, raise a cap or invent a dish. Every attempt was blocked.
+- No order after a preview, "yes, but…", an unrelated reply, a refusal, an expired or stale preview, or a yes to something else. One order after a valid yes, even when it was sent twice.
+- One yes at ₹2,000 and two separate yeses at ₹2,001.
+- Instructions hidden in dish and restaurant names, and isolation between two customers.
+- Key rotation, rate limits, interrupted replies, safe retries and stopping.
+- Confirmation IDs, challenges, bearer tokens and provider keys absent from model context, the tool trace and logs.
+
+Chromium runs at 1280, 390 and 320 pixels covered sign-in, chat, cart, both approvals, reload during checkout, order status, cancellation, stop, retry and an expired session.
+
+These checks prove the rules in code. They do not measure how well the real model understands requests. **Runs against the live Groq model have not been recorded yet.**
 
 ## Status
 
-- Available: React catalogue, repeatable seed and migrations, account profiles, eval tokens, authenticated search, cart, checkout, tracking, cancellation, and authenticated Streamable HTTP MCP.
-- Planned: Genie chat, deployment, and end-to-end intent evaluations.
+- Available: React catalogue, repeatable seed and migrations, account profiles, eval tokens, authenticated search, cart, checkout, tracking, cancellation, authenticated Streamable HTTP MCP, sign-in and profile screens, and Genie chat with streaming replies, a tool trace, a live cart and confirmed checkout.
+- Pending: recorded Genie runs against the live model.
+- Planned: deployment and end-to-end intent evaluations.
 
 Dataset fields and source notes are in [data/README.md](data/README.md). The planned components and assignment contract are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## AI usage
 
-Codex assisted with the initial project structure, documentation, catalogue, commerce and MCP implementation, and verification.
+- Codex assisted with the initial project structure, documentation, catalogue, commerce and MCP implementation, and verification.
+- Claude Code assisted with the Genie agent, chat and account screens, the interface redesign and 3D tiffin, their checks and documentation.
