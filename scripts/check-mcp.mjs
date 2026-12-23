@@ -133,6 +133,23 @@ async function verifyCartUpdates(client, db, dish, allergenDish, other) {
   console.log('update_cart → absolute quantities, atomic swaps and caps; reductions always succeed.')
 }
 
+async function verifySearchFilters(client, dish) {
+  const search = async (args) => (await call(client, 'search_restaurants', args)).restaurants
+  const word = dish.name.split(' ')[0].toUpperCase()
+  const named = await search({ query: word, max_price: 10_000 })
+  assert(named.some(({ dishes }) => dishes.some(({ id }) => id === dish.id)))
+  assert(named.every(({ name, dishes }) => name.toUpperCase().includes(word) ||
+    dishes.every((match) => match.name.toUpperCase().includes(word))))
+  const [{ id, name }] = named
+  const byRestaurant = await search({ query: name.toLowerCase(), max_price: 10_000 })
+  assert(byRestaurant.some((restaurant) => restaurant.id === id))
+  assert.deepEqual(await search({ query: 'no such dish anywhere' }), [])
+  const mild = await search({ min_spice: 1, max_spice: 2 })
+  assert(mild.length && mild.every(({ dishes }) => dishes.every(({ spice_level }) => spice_level >= 1 && spice_level <= 2)))
+  assert.equal((await invoke(client, 'search_restaurants', { max_spice: 6 })).isError, true)
+  console.log('search_restaurants → dish name, restaurant name and spice filters passed.')
+}
+
 async function verifyOrders(first, second, db, dish) {
   const setPrice = (price) => db.query('UPDATE dishes SET price = $1 WHERE id = $2', [price, dish.id])
   const orderCount = async () => (await db.query('SELECT count(*)::int AS count FROM orders')).rows[0].count
@@ -245,6 +262,7 @@ await withCommerceTestServer(async ({ base, db }) => {
     try {
       await verifyDiscovery(first, dish)
       await verifyCatalogueAndCart(first, second, db, dish, allergenDish)
+      await verifySearchFilters(first, dish)
       const capped = await connect(url, await mintToken(base, ['dairy']))
       try {
         await verifyCartUpdates(capped, db, dish, allergenDish, other)

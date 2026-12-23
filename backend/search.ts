@@ -4,18 +4,28 @@ import { badInput, integer, record } from './http'
 import { loadProfile, parseDiet, type Diet, type Location } from './profiles'
 
 type SearchFilters = {
+  query?: string
   cuisine?: string
   diet?: Diet
   maxPrice?: number
   minRating?: number
   maxEta?: number
+  minSpice?: number
+  maxSpice?: number
 }
 
 export function searchFilters(value: unknown): SearchFilters {
-  const input = record(value, ['cuisine', 'diet', 'max_price', 'min_rating', 'max_eta'])
+  const input = record(value, [
+    'query', 'cuisine', 'diet', 'max_price', 'min_rating', 'max_eta', 'min_spice', 'max_spice',
+  ])
   const cuisine = input.cuisine
   if (cuisine !== undefined && (typeof cuisine !== 'string' || !cuisine.trim() || cuisine.length > 100)) {
     badInput('Cuisine must be a single nonempty value.')
+  }
+
+  const query = input.query
+  if (query !== undefined && (typeof query !== 'string' || !query.trim() || query.length > 100)) {
+    badInput('Query must be a single nonempty value.')
   }
 
   function numeric(value: unknown, label: string): number | undefined {
@@ -27,14 +37,19 @@ export function searchFilters(value: unknown): SearchFilters {
   const maxPrice = numeric(input.max_price, 'max_price')
   const minRating = numeric(input.min_rating, 'min_rating')
   const maxEta = numeric(input.max_eta, 'max_eta')
+  const minSpice = numeric(input.min_spice, 'min_spice')
+  const maxSpice = numeric(input.max_spice, 'max_spice')
   if (minRating !== undefined && minRating > 5) badInput('min_rating must be between 0 and 5.')
 
   return {
+    query: query?.trim(),
     cuisine: cuisine?.trim().toLowerCase(),
     diet: input.diet === undefined ? undefined : parseDiet(input.diet),
     maxPrice: maxPrice === undefined ? undefined : integer(maxPrice, 'max_price'),
     minRating,
     maxEta: maxEta === undefined ? undefined : integer(maxEta, 'max_eta'),
+    minSpice: minSpice === undefined ? undefined : integer(minSpice, 'min_spice'),
+    maxSpice: maxSpice === undefined ? undefined : integer(maxSpice, 'max_spice'),
   }
 }
 
@@ -42,6 +57,7 @@ type SearchDish = DietaryDish & {
   id: string
   name: string
   price: number
+  spice_level: number
   prep_minutes: number
   rating: number
 }
@@ -77,6 +93,14 @@ export function travelMinutes(customer: Location, restaurant: Location): number 
   return Math.ceil(distance * (60 / 20))
 }
 
+// Numbers must match a whole word, so "Cafe 7" does not find "Cafe 72".
+export function nameMatches(name: string, query: string): boolean {
+  const target = name.toLowerCase()
+  const words = target.split(/[^\p{L}\p{N}]+/u)
+  return query.toLowerCase().split(/\s+/).filter(Boolean)
+    .every((part) => /^\d+$/.test(part) ? words.includes(part) : target.includes(part))
+}
+
 export async function searchRestaurants(userId: string, filters: SearchFilters): Promise<SearchRestaurant[]> {
   const profile = await loadProfile(pool, userId)
   const location = profile.location ?? (await pool.query<Location>(
@@ -98,7 +122,9 @@ export async function searchRestaurants(userId: string, filters: SearchFilters):
     const { restaurant_id, restaurant_name, restaurant_rating, city, cuisine, is_open, lat, lng, ...dish } = row
     if (!matchesDiet(dish, profile.diet) || conflictsWithAllergens(dish, profile.allergens) ||
         (filters.diet && !matchesDiet(dish, filters.diet)) ||
-        dish.price > maxPrice || dish.rating < (filters.minRating ?? 0)) continue
+        dish.price > maxPrice || dish.rating < (filters.minRating ?? 0) ||
+        dish.spice_level < (filters.minSpice ?? 0) || dish.spice_level > (filters.maxSpice ?? Infinity) ||
+        (filters.query && !nameMatches(dish.name, filters.query) && !nameMatches(restaurant_name, filters.query))) continue
 
     let travel = travelByRestaurant.get(restaurant_id)
     if (travel === undefined) {
