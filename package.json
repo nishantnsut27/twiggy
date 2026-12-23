@@ -16,12 +16,15 @@
     "check:mcp": "node --env-file-if-exists=.env scripts/check-mcp.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/anek-latin": "^5.3.1",
+    "@fontsource/rozha-one": "^5.3.1",
     "@modelcontextprotocol/sdk": "1.32.3",
     "argon2": "^0.45.3",
     "express": "^5.3.0",
     "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "three": "^0.188.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -30,6 +33,7 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vite": "^8.4.5"

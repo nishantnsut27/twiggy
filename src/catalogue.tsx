@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import { createRoot } from 'react-dom/client'
-import './style.css'
 
-const cities = ['Bengaluru', 'Chennai', 'Delhi', 'Hyderabad', 'Mumbai', 'Pune']
+export const cities = ['Bengaluru', 'Chennai', 'Delhi', 'Hyderabad', 'Mumbai', 'Pune']
 const dietLabels = { veg: 'Vegetarian', egg: 'Egg', nonveg: 'Non-vegetarian' }
-const dietOptions = { '': 'All dishes', ...dietLabels }
-const rupees = new Intl.NumberFormat('en-IN', {
+const dietOptions = { '': 'All', veg: 'Veg', egg: 'Egg', nonveg: 'Non-veg' }
+export const rupees = new Intl.NumberFormat('en-IN', {
   style: 'currency',
   currency: 'INR',
   maximumFractionDigits: 0,
 })
 
-type Restaurant = { id: string; name: string; city: string; cuisine: string; is_open: boolean }
-type Dish = { id: string; name: string; price: number; veg_type: keyof typeof dietLabels; prep_minutes: number }
+type Restaurant = { id: string; name: string; city: string; cuisine: string; is_open: boolean; rating: number; open_hours: string }
+type Dish = {
+  id: string; name: string; price: number; veg_type: keyof typeof dietLabels; prep_minutes: number; spice_level: number; rating: number
+}
 
 function useList<T>(url: string) {
   const [attempt, setAttempt] = useState(0)
@@ -43,8 +43,8 @@ function useList<T>(url: string) {
   }
 }
 
-function Availability({ open }: { open: boolean }) {
-  return <span className={open ? 'availability is-open' : 'availability'}>{open ? 'Open' : 'Closed'}</span>
+export function DietMark({ type }: { type: string }) {
+  return <span className={`diet-mark is-${type}`} role="img" aria-label={dietLabels[type as keyof typeof dietLabels] ?? type} />
 }
 
 function ListMessage({ text, action, onAction }: { text: string; action?: string; onAction?: () => void }) {
@@ -71,25 +71,25 @@ function Menu({ restaurant, regionRef, diet, onDietChange }: {
       <div className="menu-banner">
         <div className="menu-photo" aria-hidden="true" />
         <div className="menu-banner-content">
-          <Availability open={restaurant.is_open} />
           <h2 id="restaurant-name">{restaurant.name}</h2>
-          <p>{restaurant.cuisine} <span aria-hidden="true">·</span> {restaurant.city}</p>
+          <p>{restaurant.cuisine} · Rated {restaurant.rating} · <span className="hours">{restaurant.open_hours.replace('-', ' to ')}</span></p>
+          {!restaurant.is_open && <p className="closed-note">Closed right now. You can still read the menu.</p>}
         </div>
       </div>
       <div className="menu-toolbar">
         <h3>Menu</h3>
         {menu && !menu.failed && <p className="list-count" role="status">{count} {count === 1 ? 'dish' : 'dishes'}</p>}
+        <fieldset className="diet-filter">
+          <legend className="sr-only">Menu filter</legend>
+          {Object.entries(dietOptions).map(([value, label]) => (
+            <label key={value}>
+              <input className="sr-only" name="menu-filter" type="radio" checked={diet === value}
+                value={value} onChange={(event) => onDietChange(event.target.value)} />
+              <span>{value && <span className={`diet-mark is-${value}`} aria-hidden="true" />}{label}</span>
+            </label>
+          ))}
+        </fieldset>
       </div>
-      <fieldset className="diet-filter">
-        <legend className="sr-only">Menu filter</legend>
-        {Object.entries(dietOptions).map(([value, label]) => (
-          <label key={value}>
-            <input className="sr-only" name="menu-filter" type="radio" checked={diet === value}
-              value={value} onChange={(event) => onDietChange(event.target.value)} />
-            <span>{label}</span>
-          </label>
-        ))}
-      </fieldset>
       {!menu && <ListMessage text="Loading menu…" />}
       {menu?.failed && <ListMessage text="Could not load the menu." action="Retry menu" onAction={retry} />}
       {menu && !menu.failed && count === 0 && (
@@ -99,12 +99,10 @@ function Menu({ restaurant, regionRef, diet, onDietChange }: {
         <div className="dish-list">
           {menu?.items.map((dish) => (
             <article className="dish" key={dish.id}>
+              <DietMark type={dish.veg_type} />
               <h4>{dish.name}</h4>
               <p className="dish-price">{rupees.format(dish.price)}</p>
-              <div className="dish-details">
-                <span className={`diet-tag diet-${dish.veg_type}`}>{dietLabels[dish.veg_type]}</span>
-                <span>{dish.prep_minutes} min prep</span>
-              </div>
+              <p className="dish-details">{dish.prep_minutes} min prep · Spice {dish.spice_level}/5 · Rated {dish.rating}</p>
             </article>
           ))}
         </div>
@@ -113,8 +111,10 @@ function Menu({ restaurant, regionRef, diet, onDietChange }: {
   )
 }
 
-function Catalogue() {
-  const [city, setCity] = useState(cities[0])
+export function Catalogue({ city, onCityChange }: {
+  city: string
+  onCityChange: (city: string) => void
+}) {
   const [selected, setSelected] = useState('')
   const [diet, setDiet] = useState('')
   const menuRegion = useRef<HTMLElement>(null)
@@ -128,64 +128,52 @@ function Catalogue() {
   }
 
   return (
-    <>
-      <header className="masthead">
-        <div className="masthead-inner">
-          <h1 className="wordmark"><span className="brand-mark" aria-hidden="true" />Twiggy</h1>
-          <div className="city-picker">
-            <label htmlFor="catalogue-city">City</label>
-            <select id="catalogue-city" value={city} onChange={(event) => {
-              setCity(event.target.value)
-              setSelected('')
-              setDiet('')
-            }}>
-              {cities.map((name) => <option key={name}>{name}</option>)}
-            </select>
-          </div>
+    <main className="layout">
+      <section className="restaurants" aria-labelledby="restaurants-heading">
+        <div className="city-picker">
+          <label htmlFor="catalogue-city">City</label>
+          <select id="catalogue-city" value={city} onChange={(event) => onCityChange(event.target.value)}>
+            {cities.map((name) => <option key={name}>{name}</option>)}
+          </select>
         </div>
-      </header>
-      <main className="layout">
-        <section className="restaurants" aria-labelledby="restaurants-heading">
-          <div className="restaurant-heading">
-            <h2 id="restaurants-heading">Restaurants</h2>
-            {current && <p className="list-count">{restaurants?.items.length} in {city}</p>}
-          </div>
-          {!restaurants && <ListMessage text="Loading restaurants…" />}
-          {restaurants?.failed && <ListMessage text="Could not load restaurants." action="Retry restaurants" onAction={retry} />}
-          {restaurants && !restaurants.failed && !current && <ListMessage text="No restaurants found." />}
-          {current && (
-            <>
-              <div className="restaurant-picker">
-                <label className="sr-only" htmlFor="catalogue-restaurant">Restaurant</label>
-                <select id="catalogue-restaurant" value={current.id} onChange={(event) => selectRestaurant(event.target.value)}>
-                  {restaurants?.items.map((restaurant) => (
-                    <option key={restaurant.id} value={restaurant.id}>
-                      {restaurant.name}{restaurant.id === current.id ? '' : ` · ${restaurant.cuisine}`}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <ul className="restaurant-list">
+        <div className="restaurant-heading">
+          <h2 id="restaurants-heading">Restaurants</h2>
+          {current && <p className="list-count">{restaurants?.items.filter(({ is_open }) => is_open).length} of {restaurants?.items.length} open now</p>}
+        </div>
+        {!restaurants && <ListMessage text="Loading restaurants…" />}
+        {restaurants?.failed && <ListMessage text="Could not load restaurants." action="Retry restaurants" onAction={retry} />}
+        {restaurants && !restaurants.failed && !current && <ListMessage text="No restaurants found." />}
+        {current && (
+          <>
+            <div className="restaurant-picker">
+              <label htmlFor="catalogue-restaurant">Restaurant</label>
+              <select id="catalogue-restaurant" value={current.id} onChange={(event) => selectRestaurant(event.target.value)}>
                 {restaurants?.items.map((restaurant) => (
-                  <li key={restaurant.id}>
-                    <button className="restaurant-button" type="button" aria-pressed={restaurant.id === current.id}
-                      onClick={() => selectRestaurant(restaurant.id)}>
-                      <span className="restaurant-summary">
-                        <strong>{restaurant.name}</strong>
-                        <small>{restaurant.cuisine}</small>
-                      </span>
-                      <Availability open={restaurant.is_open} />
-                    </button>
-                  </li>
+                  <option key={restaurant.id} value={restaurant.id}>
+                    {restaurant.name}{restaurant.id === current.id ? '' : ` · ${restaurant.cuisine}`}
+                  </option>
                 ))}
-              </ul>
-            </>
-          )}
-        </section>
-        {current && <Menu key={current.id} restaurant={current} regionRef={menuRegion} diet={diet} onDietChange={setDiet} />}
-      </main>
-    </>
+              </select>
+            </div>
+            <ul className="restaurant-list">
+              {restaurants?.items.map((restaurant) => (
+                <li key={restaurant.id}>
+                  <button className="restaurant-button" type="button" aria-pressed={restaurant.id === current.id}
+                    onClick={() => selectRestaurant(restaurant.id)}>
+                    <span className="restaurant-summary">
+                      <strong>{restaurant.name}</strong>
+                      <small>{restaurant.cuisine} · {restaurant.rating}</small>
+                    </span>
+                    {!restaurant.is_open && <span className="closed-tag">Closed</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </section>
+      {current && <Menu key={current.id} restaurant={current} regionRef={menuRegion} diet={diet}
+        onDietChange={setDiet} />}
+    </main>
   )
 }
-
-createRoot(document.getElementById('root')!).render(<Catalogue />)
