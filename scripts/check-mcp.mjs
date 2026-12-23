@@ -5,7 +5,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { withCommerceTestServer } from './commerce-test-server.mjs'
 
 const toolNames = [
-  'search_restaurants', 'get_menu', 'add_to_cart', 'view_cart',
+  'search_restaurants', 'get_menu', 'add_to_cart', 'update_cart', 'view_cart',
   'preview_order', 'place_order', 'track_order', 'cancel_order',
 ]
 
@@ -72,7 +72,7 @@ async function verifyDiscovery(client, dish) {
   assert.equal(byName.place_order.inputSchema.properties.approve.type, 'boolean')
   assert.equal((await invoke(client, 'search_restaurants', { max_price: '500' })).isError, true)
   assert.equal((await invoke(client, 'add_to_cart', { dish_id: dish.id, quantity: 1, user_id: randomUUID() })).isError, true)
-  console.log('tools/list → eight tools with typed inputs and outputs; invalid input rejected.')
+  console.log('tools/list → nine tools with typed inputs and outputs; invalid input rejected.')
 }
 
 async function verifyCatalogueAndCart(first, second, db, dish, allergenDish) {
@@ -102,6 +102,35 @@ async function verifyCatalogueAndCart(first, second, db, dish, allergenDish) {
   await expectCode(first, 'preview_order', {}, 'restaurant_closed')
   await setOpen(true)
   console.log('search, menu, allergens, closed restaurant, isolated carts and atomic budget checks passed.')
+}
+
+async function verifyCartUpdates(client, db, dish, allergenDish, other) {
+  const set = (...lines) => ({ items: lines.map(([{ id }, quantity]) => ({ dish_id: id, quantity })) })
+  const initial = await call(client, 'add_to_cart', add(dish, 2))
+  assert.deepEqual(await call(client, 'update_cart', set([dish, 2])), initial)
+  assert.equal((await call(client, 'update_cart', set([dish, 3]))).items[0].quantity, 3)
+
+  const before = await call(client, 'view_cart')
+  await expectCode(client, 'update_cart', set([dish, 0], [allergenDish, 1]), 'allergen_conflict')
+  await expectCode(client, 'update_cart', set([dish, 0], [{ id: 'D9999' }, 1]), 'dish_not_found')
+  await expectCode(client, 'update_cart', { ...set([dish, 0], [other, 4]), order_budget: 1 }, 'order_budget_exceeded')
+  await expectCode(client, 'update_cart', set([dish, 1], [dish, 2]), 'invalid_input')
+  await expectCode(client, 'update_cart', { items: [] }, 'invalid_input')
+  assert.deepEqual(await call(client, 'view_cart'), before)
+
+  const swapped = await call(client, 'update_cart', set([dish, 0], [other, 1]))
+  assert.deepEqual(swapped.items.map(({ dish_id, quantity }) => [dish_id, quantity]), [[other.id, 1]])
+  const capped = await call(client, 'update_cart', { items: [], order_budget: swapped.total })
+  assert.equal(capped.order_budget, swapped.total)
+  await expectCode(client, 'update_cart', set([other, 2]), 'order_budget_exceeded')
+  assert.equal((await call(client, 'update_cart', { ...set([other, 3]), order_budget: null })).order_budget, undefined)
+
+  await db.query('UPDATE dishes SET allergens = allergens || $1 WHERE id = $2', [['dairy'], other.id])
+  assert.equal((await call(client, 'update_cart', set([other, 1]))).items[0].quantity, 1)
+  await expectCode(client, 'update_cart', set([other, 2]), 'allergen_conflict')
+  assert.deepEqual(await call(client, 'update_cart', set([other, 0])), { items: [], total: 0 })
+  await db.query('UPDATE dishes SET allergens = $1 WHERE id = $2', [other.allergens, other.id])
+  console.log('update_cart → absolute quantities, atomic swaps and caps; reductions always succeed.')
 }
 
 async function verifyOrders(first, second, db, dish) {
@@ -207,7 +236,8 @@ await withCommerceTestServer(async ({ base, db }) => {
   )
   const dish = rows.find(({ allergens }) => !allergens.includes('dairy'))
   const allergenDish = rows.find(({ allergens }) => allergens.includes('dairy'))
-  assert(dish && allergenDish)
+  const other = rows.find(({ id, allergens }) => id !== dish?.id && !allergens.includes('dairy'))
+  assert(dish && allergenDish && other)
   await db.query('UPDATE dishes SET price = 100 WHERE id = $1', [dish.id])
   const first = await connect(url, token)
   try {
@@ -215,6 +245,12 @@ await withCommerceTestServer(async ({ base, db }) => {
     try {
       await verifyDiscovery(first, dish)
       await verifyCatalogueAndCart(first, second, db, dish, allergenDish)
+      const capped = await connect(url, await mintToken(base, ['dairy']))
+      try {
+        await verifyCartUpdates(capped, db, dish, allergenDish, other)
+      } finally {
+        await capped.close()
+      }
       await verifyOrders(first, second, db, dish)
     } finally {
       await second.close()

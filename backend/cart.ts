@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg'
 import { pool } from './db'
 import { conflictsWithAllergens, matchesDiet, type DietaryDish } from './diet'
-import { ApiError, badInput, integer } from './http'
+import { ApiError, badInput, integer, record } from './http'
 import { loadProfile, type Profile } from './profiles'
 import { transaction } from './transaction'
 
@@ -142,6 +142,62 @@ export function addCartItem(userId: string, id: unknown, quantity: unknown, budg
 
 export function setCartQuantity(userId: string, id: unknown, quantity: unknown) {
   return writeCartItem(userId, id, quantity, false)
+}
+
+function cartUpdates(value: unknown) {
+  if (!Array.isArray(value) || value.length > 50) badInput('Items must be an array of at most 50 cart lines.')
+  const updates = new Map<string, number>()
+  for (const entry of value) {
+    const { dish_id, quantity } = record(entry, ['dish_id', 'quantity'])
+    const id = dishId(dish_id)
+    if (updates.has(id)) badInput('List each dish once.')
+    updates.set(id, integer(quantity, 'Quantity'))
+  }
+  return updates
+}
+
+export async function updateCart(userId: string, rawItems: unknown, rawBudget?: unknown) {
+  const updates = cartUpdates(rawItems)
+  const requestedBudget = rawBudget === undefined || rawBudget === null ? rawBudget : integer(rawBudget, 'Order budget')
+  if (!updates.size && requestedBudget === undefined) badInput('Provide at least one item or an order budget.')
+  return transaction(async (client) => {
+    const profile = await loadProfile(client, userId, true)
+    const { rows } = await client.query<{ dish_id: string; quantity: number }>(
+      'SELECT dish_id, quantity FROM cart_items WHERE user_id = $1',
+      [userId],
+    )
+    const current = new Map(rows.map((row) => [row.dish_id, row.quantity]))
+    let changed = false
+    let increased = false
+    for (const [id, quantity] of updates) {
+      const existing = current.get(id) ?? 0
+      if (quantity === existing) continue
+      changed = true
+      if (quantity > existing) increased = true
+      if (quantity === 0) {
+        await client.query('DELETE FROM cart_items WHERE user_id = $1 AND dish_id = $2', [userId, id])
+        continue
+      }
+      const result = await client.query(
+        `INSERT INTO cart_items (user_id, dish_id, quantity)
+         SELECT $1, id, $3 FROM dishes WHERE id = $2
+         ON CONFLICT (user_id, dish_id) DO UPDATE SET quantity = EXCLUDED.quantity`,
+        [userId, id, quantity],
+      )
+      if (!result.rowCount) throw new ApiError(404, 'dish_not_found', 'Dish not found.')
+    }
+    if (changed) await advanceCartVersion(client, userId)
+
+    const budget = requestedBudget === undefined ? profile.order_budget : requestedBudget
+    const budgetChanged = budget !== profile.order_budget
+    const lines = await readCart(client, userId, true)
+    const cart = summarizeCart(lines, budget)
+    // Removals and reductions skip these checks so a cart can always be repaired after a profile or price change.
+    if (increased) validateCart(lines, profile)
+    if (increased || budgetChanged) enforceOrderBudget(cart)
+    if (budgetChanged) await saveOrderBudget(client, userId, budget)
+    return cart
+  })
 }
 
 export async function removeCartItem(userId: string, rawDishId: unknown) {
