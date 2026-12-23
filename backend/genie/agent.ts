@@ -4,9 +4,12 @@ import { pool } from '../db'
 import { conflictsWithAllergens, matchesDiet } from '../diet'
 import { ApiError } from '../http'
 import { diets, getProfile, knownAllergens, parseDiet, tightenProfile, type Profile } from '../profiles'
+import {
+  checkoutStep, firstApproval, isCancellation, placementProblem, readConsent, secondApproval,
+} from './consent'
 import { buildMessages } from './context'
 import {
-  finishTurn, saveSteps, type StartedTurn, type ToolStep, type TurnStatus,
+  finishTurn, publicCheckout, saveSteps, type PendingCheckout, type StartedTurn, type ToolStep, type TurnStatus,
 } from './conversation'
 import { toolProblem } from './guards'
 import { ModelUnavailableError, type Model, type ToolCall, type ToolDefinition } from './model'
@@ -16,9 +19,9 @@ import { connectTools, type ToolResult, type Tools } from './tools'
 const maxModelCalls = 8
 const maxToolCalls = 12
 const turnTimeout = 90_000
-const withheldTools = new Set(['preview_order', 'place_order'])
 
 export type Emit = (event: string, data: unknown) => void
+export type Confirmation = { id: string; stage: 'first' | 'second' }
 
 const restrictProfile: ToolDefinition = {
   name: 'restrict_profile',
@@ -39,6 +42,7 @@ type TurnInput = {
   authorization: string
   model: Model
   started: StartedTurn
+  confirmation?: Confirmation
   disconnected: AbortSignal
   emit: Emit
 }
@@ -57,12 +61,15 @@ class TurnRunner {
   private readonly signal: AbortSignal
   private readonly interrupted: ToolStep[]
   private readonly metrics = { model_calls: 0, tool_calls: 0, prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 }
+  private pending: PendingCheckout | null = null
+  private lastOrderId: string | null
   private tools!: Tools
   private profile!: Profile
   private cart!: Cart
 
   constructor(private readonly input: TurnInput) {
     this.signal = AbortSignal.any([input.disconnected, AbortSignal.timeout(turnTimeout)])
+    this.lastOrderId = input.started.lastOrderId
     const { steps } = input.started.turn
     // A resumed turn keeps its finished tool calls and rewrites the reply that was cut off.
     while (steps.at(-1)?.type === 'text') steps.pop()
@@ -85,9 +92,12 @@ class TurnRunner {
       if (status === 'failed') failure = this.describeFailure(error)
     }
 
+    if (this.pending) turn.steps.push(checkoutStep(this.pending))
     const metrics = { ...this.metrics, latency_ms: Date.now() - this.startedAt }
-    await finishTurn(userId, turn, { status, metrics, pending: null, lastOrderId: this.input.started.lastOrderId })
+    await finishTurn(userId, turn, { status, metrics, pending: this.pending, lastOrderId: this.lastOrderId })
     console.log('genie_turn', JSON.stringify({ status, ...metrics }))
+    // Sent only after the turn is saved, so an immediate yes finds the pending checkout.
+    if (this.pending) emit('checkout', publicCheckout(this.pending))
     if (failure) emit('error', failure)
     emit('done', { status, metrics })
   }
@@ -104,16 +114,25 @@ class TurnRunner {
   }
 
   private async answer() {
+    const { started: { turn, pending }, confirmation } = this.input
+    const consent = readConsent(turn.message)
+    if (confirmation && consent === 'yes' && (pending?.confirmation_id !== confirmation.id || pending.stage !== confirmation.stage)) {
+      return this.explainInactiveConfirmation(confirmation.id)
+    }
+    if (pending && consent === 'yes') return this.placeOrder(pending)
+    if (pending && consent === 'no') return this.say('Okay, nothing has been ordered. Your cart is unchanged.')
+
     this.cart = await getCart(this.input.userId)
+    if (this.lastOrderId && !this.cart.items.length && isCancellation(turn.message)) return this.cancelLatestOrder(this.lastOrderId)
     this.profile = await getProfile(this.input.userId)
     await this.converse()
   }
 
   private async converse() {
-    const { started: { turn, history, pending, lastOrderId }, model } = this.input
-    const available = [...(await this.tools.list()).filter(({ name }) => !withheldTools.has(name)), restrictProfile]
+    const { started: { turn, history, pending }, model } = this.input
+    const available = [...(await this.tools.list()).filter(({ name }) => name !== 'place_order'), restrictProfile]
     const messages = await buildMessages({
-      history, turn, profile: this.profile, cart: this.cart, lastOrderId, checkoutCleared: Boolean(pending),
+      history, turn, profile: this.profile, cart: this.cart, lastOrderId: this.lastOrderId, checkoutCleared: Boolean(pending),
     })
 
     while (this.metrics.model_calls < maxModelCalls) {
@@ -136,6 +155,7 @@ class TurnRunner {
         const seen = messages.filter(({ role, text }) => role !== 'assistant' && !text.startsWith('dish_not_seen'))
           .map(({ text }) => text).join('\n')
         const result = await this.useTool(call, available, seen)
+        if (this.pending) return
         messages.push({ role: 'tool', callId: call.id, name: call.name, text: result })
       }
     }
@@ -197,6 +217,11 @@ class TurnRunner {
         this.cart = data as Cart
         emit('cart', data)
         return summarizeCart(this.cart)
+      case 'preview_order':
+        this.pending = firstApproval(data)
+        return 'Preview shown to the customer.'
+      case 'place_order':
+        return data.status === 'placed' ? 'Order placed.' : 'A second approval is needed above ₹2,000.'
       case 'track_order':
       case 'cancel_order':
         emit('order', data)
@@ -226,6 +251,56 @@ class TurnRunner {
           (conflicts.length ? ` These cart dishes now conflict and must be removed: ${conflicts.map(({ dish_id }) => dish_id).join(', ')}.` : ''),
       },
     }
+  }
+
+  private async placeOrder(pending: PendingCheckout) {
+    let reply: ToolResult | undefined
+    await this.traced(randomUUID(), 'place_order', {}, async () => reply = await this.tools.call('place_order', {
+      confirmation_id: pending.confirmation_id,
+      ...(pending.stage === 'second' && { challenge: pending.challenge, approve: true }),
+    }))
+    // Without a reply the order may still exist, so look it up instead of guessing.
+    if (!reply) return this.explainInactiveConfirmation(pending.confirmation_id)
+    if (!reply.ok) return this.say(placementProblem(reply.code))
+    if (reply.data.status === 'additional_approval_required') {
+      this.pending = secondApproval(pending, reply.data)
+      return
+    }
+    await this.showPlacedOrder(reply.data.order as Record<string, unknown>)
+  }
+
+  private async showPlacedOrder(order: Record<string, unknown>) {
+    const { started: { turn }, emit } = this.input
+    this.lastOrderId = String(order.id)
+    turn.steps.push({ type: 'order', order })
+    emit('order', order)
+    this.say(`Order placed. The total is ₹${Number(order.total).toLocaleString('en-IN')}. You can say "track it", or "cancel it" before it goes out for delivery.`)
+    await saveSteps(this.input.userId, turn)
+    const cart = await this.tools.call('view_cart', {})
+    if (cart.ok) emit('cart', cart.data)
+  }
+
+  private async explainInactiveConfirmation(confirmationId: string) {
+    const { rows: [order] } = await pool.query<{ id: string }>(
+      'SELECT id FROM orders WHERE user_id = $1 AND confirmation_id = $2',
+      [this.input.userId, confirmationId],
+    )
+    if (!order) {
+      return this.say('That confirmation is no longer active. Nothing was ordered from it. Ask me to check out again when you are ready.')
+    }
+    this.lastOrderId = order.id
+    const tracked = await this.tools.call('track_order', { order_id: order.id })
+    if (tracked.ok) this.input.emit('order', tracked.data)
+    this.say('That confirmation already placed your order, so I did not place another one.')
+  }
+
+  private async cancelLatestOrder(orderId: string) {
+    let reply: ToolResult | undefined
+    await this.traced(randomUUID(), 'cancel_order', { order_id: orderId }, async () => reply = await this.tools.call('cancel_order', { order_id: orderId }))
+    if (reply?.ok) return this.say('Your latest order is cancelled.')
+    this.say(reply?.code === 'cancellation_closed'
+      ? 'Your latest order is already out for delivery or delivered, so it can no longer be cancelled.'
+      : 'I could not cancel the order. Try the Cancel button on the order card.')
   }
 
   private say(text: string) {

@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { requireUser } from '../auth'
 import { ApiError, badInput, record, uuid } from '../http'
-import { runTurn } from './agent'
+import { runTurn, type Confirmation } from './agent'
 import { readConversation, resetConversation, startTurn } from './conversation'
 import { createGroqModel, groqConfig } from './groq'
 
@@ -23,15 +23,21 @@ genieRoutes.delete('/genie/conversation', requireUser, async (_req, res) => {
 })
 
 function parseMessage(value: unknown) {
-  const input = record(value, ['message', 'message_id'])
+  const input = record(value, ['message', 'message_id', 'confirmation'])
   if (typeof input.message !== 'string' || !input.message.trim() || input.message.length > maxMessageLength || input.message.includes('\0')) {
     badInput(`Message must be 1 to ${maxMessageLength} characters.`)
   }
-  return { message: input.message.trim(), id: uuid(input.message_id, 'Message ID').toLowerCase() }
+  let confirmation: Confirmation | undefined
+  if (input.confirmation !== undefined) {
+    const { id, stage } = record(input.confirmation, ['id', 'stage'])
+    if (stage !== 'first' && stage !== 'second') badInput('Confirmation stage must be first or second.')
+    confirmation = { id: uuid(id, 'Confirmation ID'), stage }
+  }
+  return { message: input.message.trim(), id: uuid(input.message_id, 'Message ID').toLowerCase(), confirmation }
 }
 
 genieRoutes.post('/genie/messages', requireUser, async (req, res) => {
-  const { message, id } = parseMessage(req.body)
+  const { message, id, confirmation } = parseMessage(req.body)
   if (!model) throw new ApiError(503, 'genie_unavailable', 'Genie chat is not configured on this server.')
   const { userId } = res.locals
   const disconnected = new AbortController()
@@ -49,7 +55,7 @@ genieRoutes.post('/genie/messages', requireUser, async (req, res) => {
       emit('done', { status: 'completed', repeated: true })
     } else {
       await runTurn({
-        userId, model, started, emit,
+        userId, model, started, confirmation, emit,
         port: req.socket.localPort!,
         authorization: req.get('authorization')!,
         disconnected: disconnected.signal,
