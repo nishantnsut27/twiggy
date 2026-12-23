@@ -3,6 +3,7 @@ import { accountRoutes } from './account-routes'
 import { cartRoutes } from './cart-routes'
 import { checkoutRoutes } from './checkout-routes'
 import { evalRoutes } from './eval-routes'
+import { genieRoutes } from './genie/routes'
 import { ApiError } from './http'
 import { orderRoutes } from './order-routes'
 import { searchRoutes } from './search-routes'
@@ -14,7 +15,7 @@ commerceApi.use((_req, res, next) => {
   next()
 })
 commerceApi.use(express.json({ limit: '16kb' }))
-commerceApi.use(accountRoutes, evalRoutes, searchRoutes, cartRoutes, checkoutRoutes, orderRoutes)
+commerceApi.use(accountRoutes, evalRoutes, searchRoutes, cartRoutes, checkoutRoutes, orderRoutes, genieRoutes)
 
 const handleError: ErrorRequestHandler = (error, _req, res, next) => {
   if (res.headersSent) return next(error)

@@ -51,7 +51,7 @@ async function verifyCatalogue() {
        (SELECT count(*)::int FROM dishes) AS dishes,
        (SELECT count(*)::int FROM schema_migrations) AS migrations`,
   )
-  assert.deepEqual(counts, { restaurants: 120, dishes: 3000, migrations: 3 })
+  assert.deepEqual(counts, { restaurants: 120, dishes: 3000, migrations: 4 })
   assert.equal((await request('GET', '/api/restaurants')).length, 120)
   const pune = await request('GET', '/api/restaurants?city=pune')
   assert.equal(pune.length, 20)

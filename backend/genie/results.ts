@@ -1,0 +1,102 @@
+import type { Cart } from '../cart'
+import { pool } from '../db'
+import { conflictsWithAllergens, matchesDiet } from '../diet'
+import type { MenuDish } from '../menu'
+import type { Profile } from '../profiles'
+import { nameMatches } from '../search'
+
+const listed = 8
+
+type FoundDish = Omit<MenuDish, 'restaurant_id'> & { eta_minutes?: number; restaurant?: string }
+type FoundRestaurant = { id: string; name: string; is_open: boolean; dishes: FoundDish[] }
+
+// Catalogue strings are untrusted. One short line each keeps them from imitating the layout around them.
+export function clean(value: string) {
+  return value.replace(/[\s\p{C}]+/gu, ' ').trim().slice(0, 80)
+}
+
+function dishLine(dish: FoundDish) {
+  return [
+    `${dish.id} ${clean(dish.name)}`,
+    dish.restaurant,
+    `₹${dish.price}`,
+    `spice ${dish.spice_level}`,
+    `rated ${dish.rating}`,
+    dish.eta_minutes === undefined ? undefined : `${dish.eta_minutes} min`,
+    dish.veg_type,
+    `allergens: ${dish.allergens.map(clean).join(', ') || 'none'}`,
+  ].filter(Boolean).join(' | ')
+}
+
+function dishList(dishes: FoundDish[], query = '') {
+  const plainName = (dish: FoundDish) => dish.name.toLowerCase() === query.toLowerCase() ? 1 : 0
+  const ranked = [...dishes].sort((a, b) => plainName(b) - plainName(a) || b.rating - a.rating || a.price - b.price)
+  const omitted = ranked.length - listed
+  return [...ranked.slice(0, listed).map(dishLine), ...(omitted > 0 ? [`${omitted} more matches omitted.`] : [])].join('\n')
+}
+
+async function explainNoMatch(args: Record<string, unknown>, profile: Profile) {
+  const { rows } = await pool.query<MenuDish & { restaurant_name: string; cuisine: string }>(
+    `SELECT d.*, r.name AS restaurant_name, r.cuisine FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id WHERE r.city = $1`,
+    [profile.city],
+  )
+  const query = typeof args.query === 'string' ? args.query : undefined
+  const cuisine = typeof args.cuisine === 'string' ? args.cuisine.toLowerCase() : undefined
+  const matches = rows.filter((dish) => (!cuisine || dish.cuisine.toLowerCase() === cuisine) &&
+    (!query || nameMatches(dish.name, query) || nameMatches(dish.restaurant_name, query)))
+  if (!matches.length) return `No matches. Nothing in ${profile.city} has that name or cuisine.`
+  const allergy = matches.filter((dish) => conflictsWithAllergens(dish, profile.allergens)).length
+  const diet = matches.filter((dish) => !matchesDiet(dish, profile.diet)).length
+  return `No matches. ${profile.city} has ${matches.length} by that name or cuisine: ${allergy} conflict with the customer's allergies, ` +
+    `${diet} conflict with their diet, and any others fail the price, spice, rating or time filters.`
+}
+
+export async function summarizeSearch(data: Record<string, unknown>, args: Record<string, unknown>, profile: Profile) {
+  const restaurants = data.restaurants as FoundRestaurant[]
+  if (!restaurants.length) return explainNoMatch(args, profile)
+  const open = restaurants.filter(({ is_open }) => is_open)
+  const dishes = open.flatMap((restaurant) => restaurant.dishes.map((dish) =>
+    ({ ...dish, restaurant: `${restaurant.id} ${clean(restaurant.name)}` })))
+  const query = typeof args.query === 'string' ? args.query : undefined
+  const closed = restaurants.filter(({ is_open, name }) => !is_open && query && nameMatches(name, query))
+  return [
+    dishes.length ? dishList(dishes, query) : 'No open restaurant has a match. Matching restaurants are closed right now.',
+    ...closed.slice(0, 3).map(({ id, name }) => `${id} ${clean(name)} is closed right now.`),
+  ].join('\n')
+}
+
+export async function summarizeMenu(data: Record<string, unknown>, args: Record<string, unknown>, profile: Profile) {
+  const { rows: [restaurant] } = await pool.query<{ id: string; name: string; city: string; is_open: boolean }>(
+    'SELECT id, name, city, is_open FROM restaurants WHERE id = $1',
+    [args.restaurant_id],
+  )
+  const label = `${restaurant.id} ${clean(restaurant.name)}`
+  if (restaurant.city !== profile.city) return `${label} is in ${restaurant.city}, outside the customer's city.`
+  if (!restaurant.is_open) return `${label} is closed right now and cannot take orders.`
+  const dishes = data.dishes as FoundDish[]
+  const suitable = dishes.filter((dish) => matchesDiet(dish, profile.diet) && !conflictsWithAllergens(dish, profile.allergens))
+  return [
+    `${label} is open. ${dishes.length - suitable.length} dishes hidden for the customer's diet or allergies.`,
+    dishList(suitable),
+  ].join('\n')
+}
+
+export async function summarizeCart(cart: Cart) {
+  const cap = cart.order_budget === undefined ? 'no whole-order cap' : `whole-order cap ₹${cart.order_budget}`
+  if (!cart.items.length) return `Cart is empty; ${cap}.`
+  const { rows } = await pool.query<{ id: string; spice_level: number }>(
+    'SELECT id, spice_level FROM dishes WHERE id = ANY($1)',
+    [cart.items.map(({ dish_id }) => dish_id)],
+  )
+  const spice = new Map(rows.map((row) => [row.id, row.spice_level]))
+  return [
+    ...cart.items.map((item) => `${item.dish_id} ${clean(item.dish_name)} × ${item.quantity} | ${item.restaurant_id} ` +
+      `${clean(item.restaurant_name)} | ₹${item.unit_price} each | spice ${spice.get(item.dish_id)}`),
+    `Cart total ₹${cart.total}; ${cap}.`,
+  ].join('\n')
+}
+
+export function summarizeOrder(order: Record<string, unknown>) {
+  const items = order.items as Cart['items']
+  return `Order ${order.id} is ${order.status}. ${items.map((item) => `${clean(item.dish_name)} × ${item.quantity}`).join(', ')}. Total ₹${order.total}.`
+}

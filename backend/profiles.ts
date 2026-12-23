@@ -7,7 +7,7 @@ export const diets = ['veg', 'eggetarian', 'jain', 'nonveg'] as const
 export type Diet = typeof diets[number]
 
 const cities = ['Bengaluru', 'Chennai', 'Delhi', 'Hyderabad', 'Mumbai', 'Pune']
-const knownAllergens = ['dairy', 'egg', 'gluten', 'peanut', 'shellfish', 'soy', 'tree_nut']
+export const knownAllergens = ['dairy', 'egg', 'gluten', 'peanut', 'shellfish', 'soy', 'tree_nut']
 const profileFields = ['city', 'diet', 'allergens', 'budget', 'address', 'location']
 
 export type Location = { lat: number; lng: number }
@@ -111,10 +111,24 @@ export async function getProfile(userId: string): Promise<Profile> {
   return { city, diet, allergens, budget, address, location }
 }
 
-export async function updateProfile(userId: string, input: unknown): Promise<Profile> {
+// From least to most restrictive. Each diet excludes everything the ones before it exclude.
+const dietOrder: Diet[] = ['nonveg', 'eggetarian', 'veg', 'jain']
+
+export function tightenProfile(userId: string, input: { allergens?: string[]; diet?: Diet }): Promise<Profile> {
+  return changeProfile(userId, (current) => ({
+    allergens: [...current.allergens, ...input.allergens ?? []],
+    diet: input.diet && dietOrder.indexOf(input.diet) > dietOrder.indexOf(current.diet) ? input.diet : current.diet,
+  }))
+}
+
+export function updateProfile(userId: string, input: unknown): Promise<Profile> {
+  return changeProfile(userId, () => input)
+}
+
+async function changeProfile(userId: string, change: (current: Profile) => unknown): Promise<Profile> {
   return transaction(async (client) => {
     const current = await loadProfile(client, userId, true)
-    const profile = parseProfile(input, current)
+    const profile = parseProfile(change(current), current)
     await client.query(
       `UPDATE profiles SET city = $1, diet = $2, allergens = $3, budget = $4, address = $5, lat = $6, lng = $7,
         cart_version = cart_version + 1 WHERE user_id = $8`,
