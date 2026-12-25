@@ -1,3 +1,4 @@
+# The API, Genie and MCP server. vercel.json sends /api and /mcp to this service.
 # Render Blueprint: https://render.com/docs/blueprint-spec
 # Seed and migrate the database from your own computer first. The server never does it at startup.
 services:
@@ -16,9 +17,9 @@ services:
         value: 26.15.1
       - key: NODE_ENV
         value: production
-      # Proxies between a visitor and the server. The "Limit reached" log line shows the number the host really uses.
+      # Proxies between a visitor and the server, including Vercel. The "Limit reached" log line shows the number the host really uses.
       - key: TRUST_PROXY_HOPS
-        value: "3"
+        value: "4"
       # Entered in the Render dashboard.
       - key: DATABASE_URL
         sync: false
