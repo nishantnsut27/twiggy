@@ -75,6 +75,7 @@ const cartProblems: Record<string, string> = {
   wrong_city: 'Your cart and your profile are in different cities. Remove the older dishes, or change the city in your profile.',
   diet_conflict: 'This dish, or one already in your cart, does not fit your diet.',
   allergen_conflict: 'This dish, or one already in your cart, contains something you are allergic to.',
+  different_restaurant: 'Your cart has dishes from more than one restaurant. Remove the dishes from all but one.',
   order_budget_exceeded: 'That would take the cart above your order cap. Ask Genie to raise the cap first.',
 }
 
@@ -84,9 +85,11 @@ export function useCartChange(onChanged?: () => void) {
   const [saving, setSaving] = useState(false)
   const [problem, setProblem] = useState('')
   const [notice, setNotice] = useState('')
+  const [clash, setClash] = useState<CartChange>()
   const running = useRef(false)
 
-  async function change({ id, name, from, to }: CartChange) {
+  async function change(next: CartChange, replace = false) {
+    const { id, name, from, to } = next
     if (running.current) return false
     running.current = true
     setSaving(true)
@@ -94,7 +97,7 @@ export function useCartChange(onChanged?: () => void) {
     const path = '/api/cart/items'
     try {
       cartData.set(await (from === 0
-        ? request<Cart>(path, { method: 'POST', body: { dish_id: id, quantity: to } })
+        ? request<Cart>(path, { method: 'POST', body: { dish_id: id, quantity: to, ...(replace && { replace }) } })
         : to === 0
           ? request<Cart>(`${path}/${id}`, { method: 'DELETE' })
           : request<Cart>(`${path}/${id}`, { method: 'PUT', body: { quantity: to } })))
@@ -103,6 +106,11 @@ export function useCartChange(onChanged?: () => void) {
       return true
     } catch (error) {
       setNotice('')
+      // Adding from a second restaurant is a choice for the customer, not a mistake.
+      if (from === 0 && error instanceof RequestError && error.code === 'different_restaurant') {
+        setClash(next)
+        return false
+      }
       setProblem((error instanceof RequestError && cartProblems[error.code]) || problemText(error))
       // The cart may have been edited elsewhere, so show what the server holds.
       void cartData.load()
@@ -113,5 +121,13 @@ export function useCartChange(onChanged?: () => void) {
     }
   }
 
-  return { saving, problem, notice, change }
+  return {
+    saving, problem, notice, clash,
+    change: (next: CartChange) => change(next),
+    keepCart: () => setClash(undefined),
+    startNewCart: () => {
+      setClash(undefined)
+      return clash ? change(clash, true) : Promise.resolve(false)
+    },
+  }
 }

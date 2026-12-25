@@ -1,7 +1,7 @@
 import type { DietaryDish } from '../backend/diet'
 import { CityNotice } from './browse'
-import { AddControl, CartBar, type ChangeCart } from './cart'
-import { DietMark, ListMessage, rated, rememberCity, rupees, Segments, useList, useRestaurants, type Restaurant } from './catalogue'
+import { AddControl, CartBar, NewCartDialog, type ChangeCart } from './cart'
+import { DietMark, ListMessage, placeAmong, rated, rememberCity, rupees, Segments, useList, useRestaurants, type Restaurant } from './catalogue'
 import { CuisinePhoto } from './cuisine-photo'
 import { allergenNames, conflictWith, profileData, useCartChange } from './customer'
 import { NotFound } from './not-found'
@@ -83,7 +83,7 @@ function DishGroup({ group: { name, dishes }, restaurant, blocked, busy, onChang
 function Menu({ restaurant, blocked, onAskGenie }: { restaurant: Restaurant; blocked: boolean; onAskGenie: (message: string) => void }) {
   const { pathname, query } = useLocation()
   const { items, failed, retry } = useList<Dish>(`/api/restaurants/${restaurant.id}/menu`)
-  const { saving, problem, notice, change } = useCartChange()
+  const { saving, problem, notice, clash, change, keepCart, startNewCart } = useCartChange()
   const kinds = Object.entries(vegOptions).filter(([type]) => items?.some((dish) => dish.veg_type === type))
   const kind = kinds.find(([type]) => type === query.get('type'))?.[0] ?? ''
   const groups = groupDishes(items?.filter((dish) => !kind || dish.veg_type === kind) ?? [])
@@ -109,6 +109,7 @@ function Menu({ restaurant, blocked, onAskGenie }: { restaurant: Restaurant; blo
             onChange={(next) => void change(next)} onAskGenie={onAskGenie} />
         ))}
       </div>
+      <NewCartDialog clash={clash} onKeep={keepCart} onReplace={() => void startNewCart()} />
       <p className="sr-only" role="status">{notice}</p>
       {problem && <p className="menu-problem" role="alert">{problem}</p>}
     </section>
@@ -133,7 +134,7 @@ export function RestaurantPage({ id, onAskGenie }: { id: string; onAskGenie: (me
     <main className="restaurant">
       <Link className="text-link" to={`/restaurants?${new URLSearchParams({ city })}`}>All restaurants in {city}</Link>
       <div className="menu-banner" data-cuisine={cuisine}>
-        <CuisinePhoto cuisine={cuisine} sizes="(max-width: 760px) 100vw, 860px" eager />
+        <CuisinePhoto cuisine={cuisine} place={placeAmong(items!, restaurant)} sizes="(max-width: 760px) 100vw, 860px" eager />
         <div className="menu-banner-content">
           <PageHeading title={name}>{name}</PageHeading>
           <p>{cuisine} · {rated(rating)} · <span className="hours">{open_hours.replace('-', ' to ')}</span></p>

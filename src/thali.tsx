@@ -5,7 +5,7 @@ import type { createThali, ThaliState } from './thali-scene'
 
 const stills = import.meta.glob<string>('./assets/thali/*.webp', { eager: true, query: '?url', import: 'default' })
 
-type Props = Partial<ThaliState> & { city?: string; onPick?: (index: number) => void }
+type Props = Partial<ThaliState> & { onPick?: (index: number) => void }
 
 // Runs heavy work once the page has loaded and the browser has nothing else to do.
 export function whenQuiet(start: () => void) {
@@ -34,7 +34,7 @@ export function Thali({ city, cuisines = [], lids = 0, lit, closed = false, busy
   const canvas = useRef<HTMLCanvasElement>(null)
   const names = useRef<HTMLDivElement>(null)
   const thali = useRef<ReturnType<typeof createThali>>(undefined)
-  const state = useRef<ThaliState>({ cuisines, lids, lit, closed, busy })
+  const state = useRef<ThaliState>({ city, cuisines, lids, lit, closed, busy })
   const grip = useRef<{ x: number; from: number; moved: boolean }>(undefined)
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
   const list = cuisines.join()
@@ -65,9 +65,9 @@ export function Thali({ city, cuisines = [], lids = 0, lit, closed = false, busy
   }, [])
 
   useEffect(() => {
-    state.current = { cuisines, lids, lit, closed, busy }
+    state.current = { city, cuisines, lids, lit, closed, busy }
     thali.current?.update(state.current)
-  }, [list, lids, lit, closed, busy])
+  }, [city, list, lids, lit, closed, busy])
 
   // Until the scene moves the names, they sit where the picture has its katoris.
   useLayoutEffect(() => {

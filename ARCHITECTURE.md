@@ -25,6 +25,7 @@ The Express MCP route authenticates each request before creating its SDK server 
 - Restaurants and dishes retain the supplied catalogue IDs. Repeatable commerce migrations create separate tables and reference the existing dishes.
 - Each account owns one profile, zero or more bearer credentials, a cart, previews, and orders. Credentials store digests of random bearer tokens and expire after 24 hours. Customer passwords use Argon2id through node-argon2.
 - A profile row carries the cart version. Cart changes, profile updates, checkout and preview approval take the same user-specific row lock. Catalogue price and availability reads during checkout take shared locks on the relevant dishes and restaurants.
+- A cart holds dishes from one restaurant. The assignment does not ask for this. An order has one status and one delivery, so two kitchens could not share it. The cart transaction enforces the rule for the site, Genie and external assistants. The site offers to start a new cart, and that change either replaces everything or nothing.
 - Previews store the owner, version, quoted items, total, expiry, and additional approval and consumption timestamps. An MCP high-total challenge lives on the preview row and inherits its owner, cart version and expiry. Repeated first calls return the same challenge. Approval after a separate yes, challenge and preview consumption, order creation, price and quantity snapshots, and cart clearing share one transaction. A unique confirmation constraint gives the database a second check against duplicate placement.
 - Order items store the name, restaurant ID and name, price, and quantity accepted at placement. Status derives from database time and is persisted when an order is tracked or cancelled. The simulator can resume after a restart without rebuilding a timer queue.
 
@@ -32,7 +33,7 @@ The Express MCP route authenticates each request before creating its SDK server 
 
 Genie is a loop written directly in `backend/genie/agent.ts`, without an agent framework. For each message it connects an MCP client to this server's own `/mcp` with the customer's bearer token, sends the conversation and tool schemas to the model, runs the tools the model asks for and repeats until the model replies. Every tool call passes the same authentication and commerce rules as an external assistant.
 
-`model.ts` defines the small interface the loop needs. `groq.ts` is the only file that knows the provider. It also holds the key rotation.
+`model.ts` defines the small interface the loop needs. `groq.ts` is the only file that knows the provider. It also holds the key rotation and the switch to a spare model.
 
 ### Conversation data
 
@@ -41,7 +42,7 @@ Genie is a loop written directly in `backend/genie/agent.ts`, without an agent f
 - The browser sends only the new message. It cannot rewrite history or tool results.
 - Dish cards take the name, price, spice, rating and ETA from the stored search result. They appear only for dishes that Genie names with the restaurant, so a mistake in the reply cannot change a price on a card.
 - The 3D thali in `src/thali-scene.ts` is a separate bundle of about 145 kB compressed, loaded after the page. The canvas is hidden from screen readers. On the home page each katori also has a real button with its cuisine's name, and elsewhere the text next to the thali says the same thing. `src/thali-layout.ts` holds the positions that the scene, the still picture and the buttons share.
-- The model sees the last eight turns, with older tool results shortened, plus the current profile and cart. A search result becomes at most eight open dishes and a count of the rest. The delivery address is never sent.
+- The model sees the last eight turns, with older tool results shortened, plus the current profile and cart. A search result becomes at most eight open dishes and a count of the rest. When a search finds nothing, the result adds dishes that miss only the cuisine or the time limit, because the model often guesses those. The model also read "teen idli" as thirteen, so `backend/genie/numbers.ts` works out Hindi numbers and states them. The delivery address is never sent.
 - A disconnect stops the model request but lets a running tool finish and be saved. A retry reuses the message ID, keeps finished tool calls and refuses to add the same dish again.
 
 ### Why consent lives in code

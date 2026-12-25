@@ -1,5 +1,5 @@
 import { CartBar } from './cart'
-import { CityPicker, ListMessage, rated, Segments, useCity, useRestaurants } from './catalogue'
+import { CityPicker, ListMessage, placeAmong, rated, Segments, useCity, useRestaurants } from './catalogue'
 import { CuisinePhoto } from './cuisine-photo'
 import { profileData } from './customer'
 import { Link, navigate, PageHeading, useLocation } from './router'
@@ -83,7 +83,7 @@ export function Browse() {
         {shown.map((restaurant, index) => (
           <li key={restaurant.id}>
             <Link className={restaurant.is_open ? 'restaurant-row' : 'restaurant-row is-closed'} to={`/restaurants/${restaurant.id}`}>
-              <CuisinePhoto cuisine={restaurant.cuisine} sizes="124px" eager={index < 8} />
+              <CuisinePhoto cuisine={restaurant.cuisine} place={placeAmong(local, restaurant)} sizes="124px" eager={index < 8} />
               <span className="restaurant-summary">
                 <strong>{restaurant.name}</strong>
                 <span>{restaurant.cuisine}</span>

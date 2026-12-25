@@ -3,6 +3,7 @@ import { send } from './session'
 export type CartItem = {
   dish_id: string
   dish_name: string
+  restaurant_id: string
   restaurant_name: string
   quantity: number
   unit_price: number

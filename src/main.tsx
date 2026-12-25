@@ -9,6 +9,7 @@ import { OrderPage } from './order'
 import { RestaurantPage } from './restaurant'
 import { Link, loginPath, matchRoute, navigate, safeNext, useLocation } from './router'
 import { useToken } from './session'
+import logo from './assets/logo.svg'
 import '@fontsource-variable/anek-latin/wght.css'
 import '@fontsource/rozha-one/400.css'
 import './style.css'
@@ -61,7 +62,7 @@ function App() {
     <>
       <header className="masthead">
         <div className="masthead-inner">
-          <Link className="wordmark" to="/" aria-label="Twiggy home"><span className="brand-mark" aria-hidden="true" /><span>Twiggy</span></Link>
+          <Link className="wordmark" to="/" aria-label="Twiggy home"><img src={logo} alt="" width="36" height="36" /><span>Twiggy</span></Link>
           <nav className="site-nav" aria-label="Main">
             {links.map(({ to, label, current }) => <Link key={label} to={to} aria-current={current ? 'page' : undefined}>{label}</Link>)}
           </nav>

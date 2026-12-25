@@ -77,26 +77,54 @@ export function AddControl({ id, name, price, busy, onChange }: {
 }
 
 export function CartLines({ cart, busy = false, onChange }: { cart: Cart; busy?: boolean; onChange?: ChangeCart }) {
+  const [first] = cart.items
+  const oneKitchen = cart.items.every((item) => item.restaurant_id === first?.restaurant_id)
   return (
-    <ul className="cart-lines">
-      {cart.items.map((item) => (
-        <li key={item.dish_id}>
-          <div>
-            <strong>{item.dish_name}</strong>
-            <small>{item.restaurant_name}</small>
-            <small>{onChange ? `${rupees.format(item.unit_price)} each` : `${item.quantity} × ${rupees.format(item.unit_price)}`}</small>
-          </div>
-          <span>{rupees.format(item.subtotal)}</span>
-          {onChange && (
-            <div className="cart-line-tools">
-              <Stepper id={item.dish_id} name={item.dish_name} quantity={item.quantity} busy={busy} onChange={onChange} />
-              <CartButton className="text-button" label={`Remove ${item.dish_name} from the cart`} text="Remove" busy={busy}
-                onPress={() => onChange({ id: item.dish_id, name: item.dish_name, from: item.quantity, to: 0 })} />
+    <>
+      {first && oneKitchen && (
+        <p className="cart-from">From {onChange ? <Link to={`/restaurants/${first.restaurant_id}`}>{first.restaurant_name}</Link> : first.restaurant_name}</p>
+      )}
+      <ul className={onChange ? 'cart-lines' : 'cart-lines is-readonly'}>
+        {cart.items.map((item) => (
+          <li key={item.dish_id}>
+            <div>
+              <strong>{item.dish_name}</strong>
+              {!oneKitchen && <small>{item.restaurant_name}</small>}
+              {item.quantity > 1 && <small>{onChange ? `${rupees.format(item.unit_price)} each` : `${item.quantity} × ${rupees.format(item.unit_price)}`}</small>}
             </div>
-          )}
-        </li>
-      ))}
-    </ul>
+            {onChange && <Stepper id={item.dish_id} name={item.dish_name} quantity={item.quantity} busy={busy} onChange={onChange} />}
+            <span className="cart-line-price">{rupees.format(item.subtotal)}</span>
+          </li>
+        ))}
+      </ul>
+    </>
+  )
+}
+
+export function NewCartDialog({ clash, onKeep, onReplace }: { clash?: CartChange; onKeep: () => void; onReplace: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const { value: cart } = cartData.use()
+  const names = [...new Set(cart?.items.map((item) => item.restaurant_name))].join(' and ')
+
+  useEffect(() => {
+    if (clash) dialog.current?.showModal()
+    else dialog.current?.close()
+  }, [clash])
+
+  return (
+    <dialog className="new-cart" ref={dialog} aria-labelledby="new-cart-heading" onClose={onKeep}
+      onClick={(event) => { if (event.target === event.currentTarget) onKeep() }}>
+      {clash && cart && (
+        <div>
+          <h2 id="new-cart-heading">Start a new cart?</h2>
+          <p>One order comes from one restaurant. Your cart has {countText(cart)} from {names}. If you add {clash.name}, {units(cart) === 1 ? 'it' : 'they'} will be removed.</p>
+          <div className="card-actions">
+            <button className="primary-button is-key" type="button" onClick={onReplace}>Start new cart</button>
+            <button className="action-button" type="button" onClick={onKeep}>Keep my cart</button>
+          </div>
+        </div>
+      )}
+    </dialog>
   )
 }
 

@@ -53,7 +53,7 @@ h1:focus, h2:focus { outline: none }
 button, a, summary, label { touch-action: manipulation; -webkit-tap-highlight-color: transparent }
 button:disabled { cursor: not-allowed; opacity: .55 }
 
-:is(a, button, select, input, textarea, summary, [tabindex]):focus-visible, .segments input:focus-visible + span {
+:is(a, button, select, input, textarea, summary, [tabindex='0']):focus-visible, .segments input:focus-visible + span {
   outline: 2px solid var(--focus);
   outline-offset: 3px;
 }
@@ -67,6 +67,38 @@ select {
   background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%231d1712' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1.5 1.5 4.500 4.500 4.500-4.500'/%3E%3C/svg%3E") calc(100% - 14px) 50% no-repeat;
   appearance: none;
   font-weight: 600;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+/* The open list. Browsers without styled lists show their own. */
+@supports (appearance: base-select) {
+  select, ::picker(select) { appearance: base-select }
+  select { display: inline-flex; align-items: center }
+  select::picker-icon { display: none }
+  select:open { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink) }
+  ::picker(select) {
+    min-width: max(anchor-size(width), 208px);
+    margin-block: 8px;
+    padding: 6px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--surface);
+    box-shadow: var(--shadow-raised);
+    opacity: 0;
+    transform: translateY(-8px);
+    transition: opacity 160ms ease, transform 220ms var(--settle), display 220ms allow-discrete, overlay 220ms allow-discrete;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: block-end span-inline-end, block-start span-inline-start, block-start span-inline-end;
+  }
+  select:open::picker(select) { opacity: 1; transform: none }
+  @starting-style {
+    select:open::picker(select) { opacity: 0; transform: translateY(-8px) }
+  }
+  option { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; padding: 4px 12px; border-radius: 10px; color: var(--ink); font-weight: 500 }
+  option:is(:hover, :focus-visible) { outline: none; background: var(--surface-sunken) }
+  option:focus-visible { box-shadow: inset 0 0 0 2px var(--focus) }
+  option:checked { background: var(--soft); font-weight: 650 }
+  option::checkmark { order: 1; width: 9px; height: 15px; margin: 0 4px 4px 0; border: solid var(--accent); border-width: 0 2.5px 2.5px 0; content: ''; transform: rotate(42deg) }
 }
 
 .sr-only {
@@ -94,28 +126,7 @@ select {
 }
 
 .wordmark { display: flex; align-items: center; gap: 10px; min-height: 44px; border-radius: 8px; color: inherit; font: 400 2rem/1 var(--display); text-decoration: none }
-.brand-mark {
-  position: relative;
-  display: block;
-  flex: 0 0 34px;
-  height: 34px;
-  border-radius: 10px;
-  background: var(--primary);
-}
-
-.brand-mark::before, .brand-mark::after {
-  position: absolute;
-  content: '';
-  width: 10px;
-  height: 14px;
-  top: 11px;
-  left: 8px;
-  border-radius: 1px 100%;
-  background: var(--on-primary);
-  transform: rotate(-7deg);
-}
-
-.brand-mark::after { top: 7px; left: 17px; background: var(--stage); transform: scaleX(-1) rotate(-8deg) }
+.wordmark img { flex: 0 0 auto }
 
 .site-nav { display: flex; flex: 1; gap: 4px }
 .site-nav a {
@@ -391,6 +402,19 @@ select {
 .stepper { display: inline-grid; grid-template-columns: 36px minmax(26px, auto) 36px; align-items: center; border-radius: var(--control-radius); background: var(--soft); color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; text-align: center }
 .stepper button { min-height: 44px; padding: 0; border: 0; border-radius: var(--control-radius); background: transparent; color: var(--primary); font-size: 1.375rem; line-height: 1 }
 .add-control { justify-self: end }
+.new-cart {
+  width: min(440px, calc(100% - 32px));
+  padding: 0;
+  border: 0;
+  border-radius: 22px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-raised);
+}
+.new-cart > div { display: grid; gap: 14px; padding: 26px }
+.new-cart h2 { font: 400 1.9rem/1.05 var(--display) }
+.new-cart .card-actions { margin-top: 6px }
+.new-cart::backdrop { background: rgb(29 23 18 / .38); backdrop-filter: blur(3px) }
 .cart-bar {
   position: sticky;
   bottom: 14px;
@@ -446,17 +470,17 @@ select {
   align-items: start;
   max-width: var(--page-width);
   margin: auto;
-  padding: 12px var(--gutter) 64px;
+  padding: 12px var(--gutter) 20px;
 }
 
-.account.is-single { grid-template-columns: minmax(0, 600px); justify-content: center }
+.account.is-single { grid-template-columns: minmax(0, 600px); justify-content: center; padding-bottom: 64px }
 .account-stage {
   position: sticky;
   top: 16px;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   height: min(720px, calc(100dvh - 104px));
-  min-height: 440px;
+  min-height: 420px;
   padding: 20px clamp(20px, 3vw, 40px) clamp(20px, 3vw, 36px);
   border-radius: var(--radius);
   background: var(--stage);
@@ -464,26 +488,39 @@ select {
 }
 
 .account-stage p { max-width: 25ch; font: 400 clamp(1.7rem, 2.9vw, 2.6rem)/1.08 var(--display); text-wrap: balance }
-.account-form { max-width: 480px; padding-block: clamp(8px, 5vh, 56px) }
+.account-form { align-self: center; width: 100%; max-width: 460px }
 .account.is-single .account-form { max-width: none; padding-block: 16px }
 .account h1 { font: 400 clamp(2.1rem, 4vw, 2.75rem)/1.05 var(--display) }
-.account-note { margin: 10px 0 24px; color: var(--muted) }
-.account form { display: grid; gap: 18px }
-.account form > .primary-button { justify-self: start; min-width: 150px }
-.account-form > :is(.text-button, .text-link) { margin: 6px 0 0 -10px }
+.account-note { margin: 6px 0 18px; color: var(--muted) }
+.is-single .account-note { margin-bottom: 24px }
+.account form { display: grid; gap: 14px }
+.is-single form { gap: 18px }
+.is-single form > .primary-button { justify-self: start; min-width: 150px }
+.account-form > .text-button { margin: 6px 0 0 -10px }
+.form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 4px }
+.form-actions .primary-button { min-width: 140px }
 
 .demo-account {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px 20px;
-  margin-bottom: 28px;
-  padding: 16px 18px;
+  gap: 2px 16px;
+  width: 100%;
+  padding: 12px 14px 12px 18px;
+  border: 0;
   border-radius: 14px;
   background: var(--soft);
+  text-align: left;
+  transition: background-color 160ms ease, transform 160ms var(--settle);
 }
 
-.demo-account p { font-size: 1rem; line-height: 1.4 }
+.demo-account:active:enabled { transform: scale(.985) }
+.demo-account strong { font-weight: 700; font-size: 1.125rem; line-height: 1.3 }
+.demo-account small { grid-column: 1; color: var(--on-stage-muted); font-size: .9375rem; line-height: 1.35 }
+.demo-account svg { grid-area: 1 / 2 / span 2; padding: 10px; border-radius: 50%; background: var(--stage); transition: transform 160ms var(--settle) }
+.account-or { display: flex; align-items: center; gap: 12px; margin-block: 14px 10px; color: var(--muted); font-size: .9375rem }
+.account-or::before, .account-or::after { flex: 1; height: 1px; background: var(--border); content: '' }
+
 .field { display: grid; gap: 5px; min-width: 0 }
 .field > span, .allergens legend { font-weight: 600 }
 .field small { color: var(--muted); font-size: .9375rem }
@@ -584,6 +621,8 @@ textarea { resize: vertical }
   .stepper button:hover:not([aria-disabled='true']) { background: var(--soft-hover) }
   .site-nav a:hover { color: var(--ink) }
   .action-button:hover:enabled { border-color: var(--primary); background: var(--soft) }
+  .demo-account:hover:enabled { background: var(--soft-hover) }
+  .demo-account:hover:enabled svg { transform: translateX(3px) }
   .primary-button:hover:not(:disabled) { background: var(--primary-hover) }
   .primary-button.is-key:hover:not(:disabled) { background: var(--accent-hover) }
   :is(.text-button, .text-link):hover { text-decoration-color: currentColor }
@@ -642,7 +681,7 @@ textarea { resize: vertical }
   .account { grid-template-columns: minmax(0, 1fr); gap: 12px; padding-top: 4px }
   .account-stage { position: static; grid-template: 132px / 132px minmax(0, 1fr); align-items: center; gap: 12px; height: auto; min-height: 0; padding: 8px 18px 8px 8px }
   .account-stage p { font-size: 1.35rem; line-height: 1.12 }
-  .account-form { padding-block: 14px }
+  .account-form { max-width: none; padding-block: 8px }
 }
 
 @media (max-width: 400px) {
@@ -652,7 +691,6 @@ textarea { resize: vertical }
   .toggle { padding-inline: 8px 10px }
   .account-stage { grid-template: 116px / 104px minmax(0, 1fr); gap: 8px; padding-right: 12px }
   .account-stage p { font-size: 1.2rem }
-  .demo-account { grid-template-columns: minmax(0, 1fr); justify-items: start }
 }
 
 @media (prefers-reduced-motion: reduce) {

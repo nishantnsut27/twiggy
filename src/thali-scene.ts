@@ -5,30 +5,19 @@ import {
   WebGLRenderer, WebGLRenderTarget,
 } from 'three'
 import type { BufferGeometry } from 'three'
+import { dishFor } from './thali-dishes'
 import { cameraDistance, nameSpot, slot, view } from './thali-layout'
 
-// Open katoris come from `cuisines`. A cart shows `lids` covered ones instead, because its dishes have no pictures.
-export type ThaliState = { cuisines: string[]; lids: number; lit?: number; closed: boolean; busy: boolean }
+// Open katoris come from `cuisines`, filled with the dish the city is known for. A cart shows `lids` covered ones instead.
+export type ThaliState = { city?: string; cuisines: string[]; lids: number; lit?: number; closed: boolean; busy: boolean }
 
 const mostLids = 6
 const pictures = import.meta.glob<string>('./assets/katori/*.webp', { eager: true, query: '?url', import: 'default' })
-const pictureOf = (cuisine: string) => pictures[`./assets/katori/${cuisine.toLowerCase().replaceAll(' ', '-')}.webp`]
-
-type Food = { color: string; gloss: number; dome: number; relief: number }
-const foods: Record<string, Food> = {
-  'South Indian': { color: '#b4783a', gloss: 0.7, dome: 0.06, relief: 0.05 },
-  'North Indian': { color: '#b95f18', gloss: 0.75, dome: 0.06, relief: 0.05 },
-  Chinese: { color: '#aa732a', gloss: 0.4, dome: 0.15, relief: 0.07 },
-  Biryani: { color: '#ab772d', gloss: 0.12, dome: 0.16, relief: 0.07 },
-  'Street Food': { color: '#b98a45', gloss: 0.15, dome: 0.16, relief: 0.07 },
-  Seafood: { color: '#b0561c', gloss: 0.75, dome: 0.06, relief: 0.05 },
-  Desserts: { color: '#6b2f12', gloss: 1, dome: 0.05, relief: 0.07 },
-  Healthy: { color: '#a59a5c', gloss: 0.2, dome: 0.14, relief: 0.07 },
-}
-const plainFood: Food = { color: '#a8743a', gloss: 0.4, dome: 0.1, relief: 0.07 }
 
 const { damp, lerp, smoothstep, degToRad, clamp } = MathUtils
 const foodRadius = 0.775
+const servingWidth = 1.44
+const servingFront = 0.61
 const foodLevel = 0.5
 
 // Turned metal: an outline with rounded corners, spun around the middle. Outlines run from the underside, over the rim, to the inside.
@@ -222,99 +211,77 @@ export function createThali(canvas: HTMLCanvasElement, initial: ThaliState, onPl
     renderer.render(scene, camera)
   }
 
-  function buildFood(cuisine: string) {
-    const { color, gloss, dome, relief } = foods[cuisine] ?? plainFood
-    const geometry = own(new RingGeometry(0.0005, foodRadius, 72, 36).rotateX(-Math.PI / 2)) as BufferGeometry
-    const { position, normal } = geometry.attributes
-    const shape = (heights?: (u: number, v: number) => number) => {
-      const heightAt = (x: number, z: number) => {
-        const edge = Math.min(1, Math.hypot(x, z) / foodRadius)
-        const bump = heights ? heights(x / foodRadius / 2 + 0.5, z / foodRadius / 2 + 0.5) * relief * (1 - smoothstep(edge, 0.8, 1)) : 0
-        return foodLevel + dome * (1 - edge ** 2.6) + bump
-      }
-      const slope = new Vector3()
-      const gap = 0.012
-      for (let index = 0; index < position.count; index++) {
-        const x = position.getX(index)
-        const z = position.getZ(index)
-        position.setY(index, heightAt(x, z))
-        slope.set(heightAt(x - gap, z) - heightAt(x + gap, z), gap * 2, heightAt(x, z - gap) - heightAt(x, z + gap)).normalize()
-        normal.setXYZ(index, slope.x, slope.y, slope.z)
-      }
-      position.needsUpdate = normal.needsUpdate = true
-    }
-    shape()
-    // The food darkens where it meets the steel.
-    const shades = Array.from({ length: position.count }, (_, index) =>
-      lerp(1, 0.38, smoothstep(Math.hypot(position.getX(index), position.getZ(index)) / foodRadius, 0.72, 1)))
-    geometry.setAttribute('color', new Float32BufferAttribute(shades.flatMap((shade) => [shade, shade, shade]), 3))
-    // A one-colour picture holds the place, so the shader does not have to be built again when the photo arrives.
-    const plain = own(drawn(2, 2, (context) => { context.fillStyle = color; context.fillRect(0, 0, 2, 2) }))
-    plain.colorSpace = SRGBColorSpace
-    const material = own(new MeshPhysicalMaterial({
-      map: plain, bumpMap: plain, vertexColors: true, roughness: lerp(0.78, 0.42, gloss), clearcoat: gloss * 0.7, clearcoatRoughness: lerp(0.4, 0.14, gloss), envMapIntensity: 1.35,
-    }))
+  // Each serving is a cut-out photo taken from the camera's angle. It always faces the camera, so it can stand higher than the rim.
+  // A disc in the photo's own colour fills the katori behind it.
+  const nothing = own(drawn(1, 1, () => {}))
+  nothing.colorSpace = SRGBColorSpace
+  const disc = own(new RingGeometry(0.0005, foodRadius, 60, 12).rotateX(-Math.PI / 2)) as BufferGeometry
+  const { position: discPoints } = disc.attributes
+  disc.setAttribute('color', new Float32BufferAttribute(Array.from({ length: discPoints.count }, (_, index) =>
+    lerp(1, 0.4, smoothstep(Math.hypot(discPoints.getX(index), discPoints.getZ(index)) / foodRadius, 0.7, 1))).flatMap((shade) => [shade, shade, shade]), 3))
 
-    const url = pictureOf(cuisine)
+  function buildFood(dish: string) {
+    const base = own(new MeshStandardMaterial({ color: '#8a5a2b', roughness: 0.6, vertexColors: true }))
+    const photo = own(new MeshBasicMaterial({ map: nothing, transparent: true, premultipliedAlpha: true, depthWrite: false, toneMapped: false }))
+    const food = { base, photo, tall: servingWidth }
+    const url = pictures[`./assets/katori/${dish}.webp`]
     if (url) {
       const picture = new Image()
       picture.src = url
       picture.decode().then(() => {
         if (gone) return
-        const size = 88
         const small = document.createElement('canvas')
-        small.width = small.height = size
+        small.width = small.height = 1
         const context = small.getContext('2d', { willReadFrequently: true })!
         context.imageSmoothingQuality = 'high'
-        context.drawImage(picture, 0, 0, size, size)
-        const { data } = context.getImageData(0, 0, size, size)
-        const light = Float32Array.from({ length: size * size }, (_, index) => (data[index * 4] * 0.4 + data[index * 4 + 1] * 0.5 + data[index * 4 + 2] * 0.1) / 255)
-        const middle = light.reduce((sum, value) => sum + value, 0) / light.length
-        shape((u, v) => {
-          const x = clamp(u * size - 0.5, 0, size - 1.001)
-          const y = clamp(v * size - 0.5, 0, size - 1.001)
-          const at = Math.floor(y) * size + Math.floor(x)
-          return lerp(lerp(light[at], light[at + 1], x % 1), lerp(light[at + size], light[at + size + 1], x % 1), y % 1) - middle
-        })
+        context.drawImage(picture, 0, 0, 1, 1)
+        const [red, green, blue] = context.getImageData(0, 0, 1, 1).data
+        base.color.set(`rgb(${red}, ${green}, ${blue})`).multiplyScalar(0.62)
         const texture = own(new Texture(picture))
         texture.colorSpace = SRGBColorSpace
-        texture.anisotropy = 8
+        texture.premultiplyAlpha = true
+        texture.anisotropy = 4
         texture.needsUpdate = true
-        material.map = material.bumpMap = texture
-        material.bumpScale = lerp(1.5, 0.6, gloss)
+        photo.map = texture
+        food.tall = servingWidth * picture.naturalHeight / picture.naturalWidth
         schedule()
       }).catch(() => {
         // The plain food colour stays.
       })
     }
-    return { geometry, material }
+    return food
   }
   const pantry = new Map<string, ReturnType<typeof buildFood>>()
 
   type Katori = {
-    key: string; group: Group; lid?: Mesh; shadow: ReturnType<typeof shadowOn>
+    key: string; group: Group; lid?: Mesh; serving?: Mesh; food?: ReturnType<typeof buildFood>; shadow: ReturnType<typeof shadowOn>
     goal: { angle: number; radius: number; size: number }; angle: number; radius: number; size: number; raise: number; pop: { speed: number }
   }
   const katoris: Katori[] = []
 
-  function buildKatori(key: string, cuisine?: string): Katori {
+  function buildKatori(key: string, dish?: string): Katori {
     const group = new Group()
     const body = new Mesh(bowl, polished)
     group.add(body)
     let lid: Mesh | undefined
-    if (cuisine) {
-      const food = pantry.get(cuisine) ?? buildFood(cuisine)
-      pantry.set(cuisine, food)
-      const surface = new Mesh(food.geometry, food.material)
-      group.add(surface)
+    let serving: Mesh | undefined
+    const food = dish ? pantry.get(dish) ?? buildFood(dish) : undefined
+    if (dish && food) {
+      pantry.set(dish, food)
+      const surface = new Mesh(disc, food.base)
+      surface.position.y = foodLevel
+      serving = new Mesh(flat, food.photo)
+      serving.renderOrder = 2
+      group.add(surface, serving)
     } else {
       lid = new Mesh(lidShape, polished)
       group.add(lid)
     }
     scene.add(group)
-    return { key, group, lid, shadow: shadowOn(0.062, 1), goal: { angle: 0, radius: 0, size: 1 }, angle: 0, radius: 0, size: 0, raise: 0, pop: { speed: 0 } }
+    return { key, group, lid, serving, food, shadow: shadowOn(0.062, 1), goal: { angle: 0, radius: 0, size: 1 }, angle: 0, radius: 0, size: 0, raise: 0, pop: { speed: 0 } }
   }
 
+  const axis = new Vector3()
   const vapour = own(softSpot('255 250 246', [[0, 1], [0.45, 0.45], [1, 0]]))
   const steam = Array.from({ length: 6 }, () => {
     const puff = new Mesh(flat, own(new MeshBasicMaterial({ map: vapour, transparent: true, opacity: 0, depthWrite: false })))
@@ -335,7 +302,7 @@ export function createThali(canvas: HTMLCanvasElement, initial: ThaliState, onPl
 
   function arrange(first = false) {
     const lids = Math.min(mostLids, target.lids)
-    const wanted = lids ? Array.from({ length: lids }, (_, index) => `lid ${index}`) : target.cuisines
+    const wanted = lids ? Array.from({ length: lids }, (_, index) => `lid ${index}`) : target.cuisines.map((cuisine) => dishFor(cuisine, target.city))
     places = wanted.map((key, index) => {
       let katori = katoris.find((entry) => entry.key === key)
       const { angle, radius, size } = slot(wanted.length, index)
@@ -354,9 +321,21 @@ export function createThali(canvas: HTMLCanvasElement, initial: ThaliState, onPl
     turnGoal = goal + Math.round((turnGoal - goal) / (Math.PI * 2)) * Math.PI * 2
   }
 
+  function aim() {
+    // The distance stays the same and only the zoom changes, so the still picture matches at every size.
+    camera.zoom = view.tall / Math.max(lerp(view.tall, 7.1, shown.closed), view.wide / camera.aspect)
+    camera.updateProjectionMatrix()
+    const middle = lerp(view.middle, 1.05, shown.closed)
+    const tilt = degToRad(view.tilt)
+    camera.position.set(0, middle + Math.sin(tilt) * cameraDistance, Math.cos(tilt) * cameraDistance)
+    camera.lookAt(0, middle, 0)
+    camera.updateMatrixWorld()
+  }
+
   function pose() {
+    aim()
     const covered = shown.closed > 0.995
-    for (const { group, lid, shadow, angle, radius, size, raise } of katoris) {
+    for (const { group, lid, serving, food, shadow, angle, radius, size, raise } of katoris) {
       const x = Math.sin(angle + shown.turn) * radius
       const z = Math.cos(angle + shown.turn) * radius
       const lift = Math.max(0, raise)
@@ -368,6 +347,14 @@ export function createThali(canvas: HTMLCanvasElement, initial: ThaliState, onPl
         const phase = Math.sin(clock * 2.4 + angle)
         lid.position.y = shown.busy * (0.16 + phase * 0.03)
         lid.rotation.z = shown.busy * (0.07 + phase * 0.02)
+      }
+      if (serving && food) {
+        serving.quaternion.copy(group.quaternion).invert().multiply(camera.quaternion)
+        serving.scale.set(servingWidth, food.tall, 1)
+        // Near enough to the camera to cover the disc and the back rim, but still behind the front rim.
+        serving.position.set(0, foodLevel, 0)
+          .addScaledVector(axis.set(0, 1, 0).applyQuaternion(serving.quaternion), food.tall / 2 - servingFront)
+          .addScaledVector(axis.set(0, 0, 1).applyQuaternion(serving.quaternion), 0.43)
       }
       // Window light from the back left pushes shadows to the front right. They spread and fade as a katori rises.
       shadow.position.set(x + 0.07 + lift * 0.28, 0.062, z + 0.06 + lift * 0.22)
@@ -386,14 +373,6 @@ export function createThali(canvas: HTMLCanvasElement, initial: ThaliState, onPl
       puff.scale.setScalar(0.5 + age * 0.9)
       puff.quaternion.copy(camera.quaternion)
     })
-    // The distance stays the same and only the zoom changes, so the still picture matches at every size.
-    camera.zoom = view.tall / Math.max(lerp(view.tall, 7.1, shown.closed), view.wide / camera.aspect)
-    camera.updateProjectionMatrix()
-    const middle = lerp(view.middle, 1.05, shown.closed)
-    const tilt = degToRad(view.tilt)
-    camera.position.set(0, middle + Math.sin(tilt) * cameraDistance, Math.cos(tilt) * cameraDistance)
-    camera.lookAt(0, middle, 0)
-    camera.updateMatrixWorld()
     const tall = (60 * Math.tan(degToRad(camera.fov / 2))) / camera.zoom
     backdrop.scale.set(tall * camera.aspect, tall, 1)
     places.forEach(({ group: { position: { x, y, z } } }, index) => onPlace?.(index, nameSpot(x, y, z, canvas.clientWidth, canvas.clientHeight)))

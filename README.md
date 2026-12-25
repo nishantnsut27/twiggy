@@ -39,23 +39,23 @@ The server sends the React app for page addresses. Unknown `/api` paths return a
 
 ## Genie chat
 
-Open [Genie](http://localhost:3000/genie), then create an account, log in or choose **Try a demo account**. Ask for food in English or Hinglish. Each tool call appears as a short summary that opens to its arguments, result and duration. The cart panel follows the tool responses and has its own quantity and remove controls. Editing the cart closes an open checkout, because the server no longer accepts its confirmation.
+Open [Genie](http://localhost:3000/genie), then create an account, log in or choose **Try the demo account**. Ask for food in English or Hinglish. Each tool call appears as a short summary that opens to its arguments, result and duration. The cart panel follows the tool responses and has its own quantity controls. Editing the cart closes an open checkout, because the server no longer accepts its confirmation.
 
 Dishes that Genie finds appear as a list under its reply, with an **Add** button on each. The list only holds dishes from that search. **Ask Genie** next to a menu dish opens the chat with that request typed in, ready to send.
 
-The steel thali is a Three.js scene. On the home page it holds one katori for each cuisine in the chosen city. Scrolling the cuisine list, dragging the thali or tapping a katori brings that cuisine to the front, and a tap or drag also opens a card with a link to its restaurants. Beside the chat it follows the cart: one covered katori for each dish up to six, and one large cover once the order is placed.
+The steel thali is a Three.js scene. On the home page it holds one katori for each cuisine in the chosen city, filled with a dish picked for that city in `src/thali-dishes.ts`. Scrolling the cuisine list, dragging the thali or tapping a katori brings that cuisine to the front, and a tap or drag also opens a card with a link to its restaurants. Beside the chat it follows the cart: one covered katori for each dish up to six, and one large cover once the order is placed.
 
-A still picture of the city's thali shows first, and the 3D scene replaces it after the page has loaded. The scene stops drawing when nothing changes and does not animate when reduced motion is on. Browsers without a GPU keep the still picture. After changing `src/thali-scene.ts` or a city's cuisines, render the pictures in `src/assets/thali/` again.
+A still picture of the city's thali shows first, and the 3D scene replaces it after the page has loaded. The scene stops drawing when nothing changes and does not animate when reduced motion is on. Browsers without a GPU keep the still picture. After changing `src/thali-scene.ts`, `src/thali-dishes.ts` or a city's cuisines, render the pictures in `src/assets/thali/` again.
 
 Set at least three Groq API keys so Genie can switch when one fails. With fewer, chat still works and the server logs a warning at startup. With none, the rest of the app works and chat returns HTTP 503.
 
 | Variable | Purpose |
 |---|---|
 | `GROQ_API_KEY_1`, `GROQ_API_KEY_2`, `GROQ_API_KEY_3` | Three different [Groq API keys](https://console.groq.com/keys). Add `GROQ_API_KEY_4` and so on for more. Server only. |
-| `GROQ_MODEL` | Optional. Defaults to `openai/gpt-oss-120b`. `openai/gpt-oss-20b` accepts the same settings. |
+| `GROQ_MODEL` | Optional main model. Defaults to `openai/gpt-oss-120b`. `openai/gpt-oss-20b` is always the spare. |
 | `GROQ_BASE_URL` | Optional. The automated checks use it to point at a fake model. |
 
-**Key rotation.** Each model request starts with the key that worked last. If it fails for any reason before text reaches the customer, the next key is tried. A key that returns 429 rests for the time in `retry-after`, and a rejected key (401 or 403) rests for ten minutes. If every key fails, Genie waits up to 25 seconds, tries once more and then offers a retry. Logs name keys by position and never print them. Groq applies rate limits to the [organization](https://console.groq.com/docs/rate-limits), so keys from one organization share a quota. Rotation between them helps when a key is revoked, but does not raise the limit.
+**Key rotation.** Each model request starts with the key that worked last. If it fails for any reason before text reaches the customer, the next key is tried. A key that returns 429 rests for the time in `retry-after`, and a rejected key (401 or 403) rests for ten minutes. Groq counts each model's limits separately, so when no key can use the main model, the same keys answer with the spare model. If that fails too, Genie waits up to 25 seconds, tries once more and then says about how many minutes to wait. Logs name keys by position and never print them. Groq applies rate limits to the [organization](https://console.groq.com/docs/rate-limits), so keys from one organization share a quota. Rotation between them helps when a key is revoked, but does not raise the limit.
 
 | Route | Behavior |
 |---|---|
@@ -79,7 +79,7 @@ Each successful signup, login, or eval token request returns `{"token":"..."}`. 
 | `GET /api/search` | Search the profile city with optional `query`, `cuisine`, `diet`, `max_price`, `min_rating`, `max_eta`, `min_spice` and `max_spice` query parameters. |
 | `PUT /api/cart/budget` | Set an explicit whole-order limit with `{"order_budget":300}`. Send `null` to clear it. |
 | `GET /api/cart` | Return the authenticated cart items and total in rupees. |
-| `POST /api/cart/items` | Add `{"dish_id":"D0001","quantity":1}` to the existing line quantity. Use a dish in the profile city. |
+| `POST /api/cart/items` | Add `{"dish_id":"D0001","quantity":1}` to the existing line quantity. Use a dish in the profile city. A dish from another restaurant returns HTTP 409 (`different_restaurant`). Add `"replace":true` to remove the other restaurant's dishes in the same change. |
 | `PUT /api/cart/items/:dishId` | Replace the quantity on an existing line with `{"quantity":2}`. |
 | `DELETE /api/cart/items/:dishId` | Remove a line. Repeating the removal returns the current cart. |
 | `POST /api/checkout/preview` | Quote the current cart and return its `confirmation_id`, expiry, total, and extra-approval requirement. |
@@ -98,7 +98,7 @@ The order budget caps the combined price of all units across all cart lines, ind
 
 A preview expires after five minutes and can be used once. Changing a profile or cart invalidates its older previews. Checkout rechecks the quote, quantities, profile constraints and current restaurant availability. Exactly ₹2,000 needs only the normal confirmation. The simulation starts at `PLACED`, moves to `ACCEPTED` at 3 seconds, `PREPARING` at 6, `OUT_FOR_DELIVERY` at 9, and `DELIVERED` at 12. Tracking persists the current state, and cancellation is available until 9 seconds after placement.
 
-Commerce errors return `{"code":"...","error":"..."}`. Invalid input is 400, missing or invalid credentials are 401, missing or unowned resources are 404, and commerce conflicts are 409. Conflict codes include `diet_conflict`, `allergen_conflict`, `restaurant_closed`, `confirmation_stale`, `confirmation_expired`, `confirmation_used`, `additional_approval_required`, and `cancellation_closed`.
+Commerce errors return `{"code":"...","error":"..."}`. Invalid input is 400, missing or invalid credentials are 401, missing or unowned resources are 404, and commerce conflicts are 409. Conflict codes include `diet_conflict`, `allergen_conflict`, `restaurant_closed`, `different_restaurant`, `confirmation_stale`, `confirmation_expired`, `confirmation_used`, `additional_approval_required`, and `cancellation_closed`.
 
 ## MCP setup
 
@@ -128,7 +128,7 @@ Configure the client for Streamable HTTP and supply `Authorization: Bearer <toke
 
 Use HTTPS for a remote endpoint. The server uses stateless HTTP POST, with bearer authentication on every request. GET and DELETE return HTTP 405 in this stateless mode. Inspector's CLI can use an explicit authorization header. [Inspector CLI reference](https://raw.githubusercontent.com/modelcontextprotocol/inspector/refs/heads/v1/main/README.md)
 
-The tools are `search_restaurants`, `get_menu`, `add_to_cart`, `update_cart`, `view_cart`, `preview_order`, `place_order`, `track_order` and `cancel_order`. `add_to_cart` adds units. `update_cart` sets final quantities for several lines in one all-or-nothing change, so a swap that fails leaves the cart intact, and quantity 0 removes a line. Successful results use `structuredContent` with a text representation for older clients. Commerce errors set `isError: true` and return a JSON code and message in text content. Catalogue names and other display fields are untrusted data.
+The tools are `search_restaurants`, `get_menu`, `add_to_cart`, `update_cart`, `view_cart`, `preview_order`, `place_order`, `track_order` and `cancel_order`. `add_to_cart` adds units. A cart holds dishes from one restaurant, so adding from a second one returns `different_restaurant`. `update_cart` sets final quantities for several lines in one all-or-nothing change, so a swap that fails leaves the cart intact, and quantity 0 removes a line. Successful results use `structuredContent` with a text representation for older clients. Commerce errors set `isError: true` and return a JSON code and message in text content. Catalogue names and other display fields are untrusted data.
 
 ### Checkout through an assistant
 
@@ -173,17 +173,17 @@ Point `COMMERCE_TEST_DATABASE_URL` to a PostgreSQL test database whose user can 
 - No order after a preview, "yes, but…", an unrelated reply, a refusal, an expired or stale preview, or a yes to something else. One order after a valid yes, even when it was sent twice.
 - One yes at ₹2,000 and two separate yeses at ₹2,001.
 - Instructions hidden in dish and restaurant names, and isolation between two customers.
-- Key rotation, rate limits, interrupted replies, safe retries and stopping.
+- Key rotation, the spare model, rate limits, interrupted replies, safe retries and stopping.
+- Near matches when a guessed cuisine or time limit finds nothing.
 - Confirmation IDs, challenges, bearer tokens and provider keys absent from model context, the tool trace and logs.
 
 Chromium runs at 1280, 390 and 320 pixels covered sign-in, chat, cart, both approvals, reload during checkout, order status, cancellation, stop, retry and an expired session.
 
-These checks prove the rules in code. They do not measure how well the real model understands requests. **Runs against the live Groq model have not been recorded yet.**
+These checks prove the rules in code. They do not measure how well the real model understands requests. Short conversations against the live Groq model ran locally on 25 December 2026: search, Hinglish, a clarifying question, adding for two and checkout. **The evaluation over the sample intents has not been run yet.**
 
 ## Status
 
 - Available: React catalogue, repeatable seed and migrations, account profiles, eval tokens, authenticated search, cart, checkout, tracking, cancellation, authenticated Streamable HTTP MCP, sign-in and profile screens, and Genie chat with streaming replies, a tool trace, a live cart and confirmed checkout.
-- Pending: recorded Genie runs against the live model.
 - Planned: deployment and end-to-end intent evaluations.
 
 Dataset fields and source notes are in [data/README.md](data/README.md). The planned components and assignment contract are in [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -192,4 +192,4 @@ Dataset fields and source notes are in [data/README.md](data/README.md). The pla
 
 - Codex assisted with the initial project structure, documentation, catalogue, commerce and MCP implementation, and verification.
 - Claude Code assisted with the Genie agent, chat and account screens, the interface redesign and 3D thali, their checks and documentation.
-- The cuisine photos and the food on the thali are AI-generated images, made with the image tool in Codex. They illustrate a cuisine and do not show a restaurant's actual dish.
+- The cuisine photos and the food on the thali are AI-generated images, made with the image tool in Codex. They illustrate a cuisine, may show a dish that no restaurant lists, and do not show a restaurant's actual dish.

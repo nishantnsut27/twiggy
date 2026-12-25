@@ -70,6 +70,11 @@ export function useList<T>(url: string) {
 
 export const useRestaurants = () => useList<Restaurant>('/api/restaurants')
 
+// Where a restaurant stands among those with its cuisine in its city. It stays the same whatever the list is filtered to.
+export function placeAmong(items: Restaurant[], { id, city, cuisine }: Restaurant) {
+  return items.filter((other) => other.city === city && other.cuisine === cuisine).findIndex((other) => other.id === id)
+}
+
 // The cuisines a city has, in the order its restaurants are listed.
 export function useCuisines(city?: string) {
   const { items } = useRestaurants()

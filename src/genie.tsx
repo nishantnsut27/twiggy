@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
-import { AddControl, CartLines, cartSummary, CartTotal, countText, type ChangeCart } from './cart'
+import { AddControl, CartLines, cartSummary, CartTotal, countText, NewCartDialog, type ChangeCart } from './cart'
 import { DietMark, rated, rupees, useCuisines } from './catalogue'
 import { allergenNames, cartData, diets, profileData, useCartChange } from './customer'
 import {
@@ -353,7 +353,7 @@ export function Genie({ opening, onOpened }: { opening?: Opening; onOpened: () =
   const { turns, cart, profile, pending, phase, busy, problem } = genie
   const [draft, setDraft] = useState(opening && !opening.send ? opening.message : '')
   // Any edit makes the server refuse the shown confirmation, so its card closes with it.
-  const { saving, problem: cartProblem, notice, change } = useCartChange(genie.closeCheckout)
+  const { saving, problem: cartProblem, notice, clash, change, keepCart, startNewCart } = useCartChange(genie.closeCheckout)
   const narrow = useNarrow()
   const log = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -501,6 +501,7 @@ export function Genie({ opening, onOpened }: { opening?: Opening; onOpened: () =
         )}
         <p className="sr-only" role="status">{genie.announcement}</p>
         <p className="sr-only" role="status">{notice}</p>
+        <NewCartDialog clash={clash} onKeep={keepCart} onReplace={() => void startNewCart()} />
       </section>
       {!narrow && (
         <aside className="cart-side" aria-labelledby={panel === 'cart' ? 'cart-heading' : undefined} aria-hidden={panel === 'cart' ? undefined : true}>

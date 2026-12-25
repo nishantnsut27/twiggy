@@ -111,12 +111,12 @@ export function SignIn({ creating, next }: { creating: boolean; next: string }) 
       <section className="account-form" aria-labelledby="sign-in-heading">
         <PageHeading id="sign-in-heading" title={creating ? 'Create an account' : 'Log in'}>{creating ? 'Create your account' : 'Log in'}</PageHeading>
         <p className="account-note">{reasonFor(next)}</p>
-        <div className="demo-account">
-          <p>Just looking? The demo account starts in {demoCity} with a vegetarian diet. You can change both.</p>
-          <button className="action-button" type="button" disabled={busy} onClick={() => void demo.submit()}>
-            {demo.busy ? 'Starting…' : 'Try a demo account'}
-          </button>
-        </div>
+        <button className="demo-account" type="button" disabled={busy} onClick={() => void demo.submit()}>
+          <strong>{demo.busy ? 'Opening the demo…' : 'Try the demo account'}</strong>
+          <small>No sign-up needed. Starts in {demoCity}, vegetarian.</small>
+          <svg viewBox="0 0 20 20" width="40" height="40" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 10h14M11 4l6 6-6 6" /></svg>
+        </button>
+        <p className="account-or">or use your email</p>
         <form onSubmit={account.submit}>
           <Field label="Email">
             <input type="email" required maxLength={254} autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} />
@@ -127,13 +127,15 @@ export function SignIn({ creating, next }: { creating: boolean; next: string }) 
           </Field>
           {creating && <ProfileFields profile={profile} onChange={setProfile} />}
           {problem && <p className="form-problem" role="alert">{problem}</p>}
-          <button className="primary-button" type="submit" disabled={busy}>
-            {account.busy ? 'Please wait…' : creating ? 'Create account' : 'Log in'}
-          </button>
+          <div className="form-actions">
+            <button className="primary-button" type="submit" disabled={busy}>
+              {account.busy ? 'Please wait…' : creating ? 'Create account' : 'Log in'}
+            </button>
+            <Link className="text-link" to={loginPath(next, creating ? 'login' : 'signup')}>
+              {creating ? 'I already have an account' : 'Create an account'}
+            </Link>
+          </div>
         </form>
-        <Link className="text-link" to={loginPath(next, creating ? 'login' : 'signup')}>
-          {creating ? 'I already have an account' : 'Create an account'}
-        </Link>
       </section>
     </main>
   )
