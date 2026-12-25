@@ -5,6 +5,19 @@ import type { ToolStep } from './conversation'
 type Args = Record<string, unknown>
 type Problem = { code: string; message: string }
 
+const generalWords = new Set([
+  'food', 'dish', 'dishes', 'meal', 'meals', 'breakfast', 'lunch', 'dinner', 'snack', 'snacks', 'khana', 'nashta', 'something', 'anything',
+  'light', 'halka', 'nice', 'good', 'healthy', 'spicy', 'mild', 'jain', 'veg', 'vegetarian', 'nonveg', 'eggetarian', 'gluten', 'free',
+])
+
+// The search compares its query with names, so "lunch" or "jain food" would find nothing. The profile and the other filters cover those words.
+export function dropGeneralQuery(args: Args): Args {
+  const words = typeof args.query === 'string' ? args.query.toLowerCase().match(/[\p{L}\p{M}]+/gu) ?? [] : []
+  if (!words.length || !words.every((word) => generalWords.has(word))) return args
+  const { query: _query, ...rest } = args
+  return rest
+}
+
 function statedAmounts(message: string) {
   return [...message.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(k\b|thousand\b|ha[jz]a+r\b)?/gi)]
     .map(([, digits, thousands]) => Number(digits.replaceAll(',', '')) * (thousands ? 1000 : 1))

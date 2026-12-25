@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readConsent } from '../backend/genie/consent.ts'
+import { dropGeneralQuery } from '../backend/genie/guards.ts'
 import { hindiCounts } from '../backend/genie/numbers.ts'
 import { groqConfig } from '../backend/genie/groq.ts'
 import { createLimiter } from '../backend/limits.ts'
@@ -101,6 +102,12 @@ function verifyHindiCounts() {
     ['Do you have dosa?', ''], ['dosa add kar do', ''], ['add kar do please', ''], ['Do not add egg', ''], ['paneer for two', ''],
   ]) assert.equal(hindiCounts(message), expected, message)
   console.log('Hindi numbers are told apart from the English "do" and the request "kar do".')
+}
+
+function verifyGeneralQueries() {
+  for (const query of ['lunch', 'Jain food', 'light veg dinner']) assert.deepEqual(dropGeneralQuery({ query, max_spice: 2 }), { max_spice: 2 }, query)
+  for (const query of ['veg thali', 'paneer', 'Dosa House 41']) assert.deepEqual(dropGeneralQuery({ query }), { query }, query)
+  console.log('General words such as "lunch" are not searched as dish names.')
 }
 
 async function verifyEdits(f) {
@@ -571,6 +578,7 @@ async function verifyWithoutKey({ base }) {
 try {
   verifyConsentWords()
   verifyHindiCounts()
+  verifyGeneralQueries()
   verifyMinimumKeys()
   verifyLimiter()
   await Promise.all([

@@ -68,12 +68,17 @@ function openDishes(restaurants: FoundRestaurant[]): ListedDish[] {
 }
 
 // The model often guesses a cuisine or a time limit that nothing meets. Showing what one looser filter finds saves it another search.
-async function nearMatches(userId: string, args: Record<string, unknown>) {
+async function nearMatches(userId: string, args: Record<string, unknown>, message: string) {
   const { query, cuisine, diet, max_price, min_rating, max_eta, min_spice, max_spice } = args as SearchArgs
   const filters = {
     query, cuisine: cuisine?.toLowerCase(), diet, maxPrice: max_price, minRating: min_rating, maxEta: max_eta, minSpice: min_spice, maxSpice: max_spice,
   }
   const others = Object.entries(filters).some(([name, value]) => name !== 'cuisine' && name !== 'diet' && value !== undefined)
+  const said = message.toLowerCase()
+  if (query && !query.toLowerCase().split(/\s+/).some((word) => said.includes(word))) {
+    const dishes = openDishes(await searchRestaurants(userId, { ...filters, query: undefined }))
+    if (dishes.length) return `The customer did not mention "${clean(query)}". Without it, these meet every other filter:\n${dishList(dishes)}`
+  }
   if (cuisine && others) {
     const dishes = openDishes(await searchRestaurants(userId, { ...filters, cuisine: undefined }))
     if (dishes.length) return `Other cuisines have dishes that meet every other filter:\n${dishList(dishes, query)}`
@@ -85,9 +90,9 @@ async function nearMatches(userId: string, args: Record<string, unknown>) {
   }
 }
 
-export async function summarizeSearch(userId: string, data: Record<string, unknown>, args: Record<string, unknown>, profile: Profile) {
+export async function summarizeSearch(userId: string, data: Record<string, unknown>, args: Record<string, unknown>, profile: Profile, message: string) {
   const restaurants = data.restaurants as FoundRestaurant[]
-  if (!restaurants.length) return [await explainNoMatch(args, profile), await nearMatches(userId, args)].filter(Boolean).join('\n')
+  if (!restaurants.length) return [await explainNoMatch(args, profile), await nearMatches(userId, args, message)].filter(Boolean).join('\n')
   const dishes = openDishes(restaurants)
   const query = typeof args.query === 'string' ? args.query : undefined
   const closed = restaurants.filter(({ is_open, name }) => !is_open && query && nameMatches(name, query))

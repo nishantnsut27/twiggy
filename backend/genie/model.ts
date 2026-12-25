@@ -7,9 +7,10 @@ export type ModelMessage =
 
 export type ToolDefinition = { name: string; description: string; parameters: Record<string, unknown> }
 
-type Usage = { prompt_tokens: number; completion_tokens: number; cached_tokens: number }
+export type Usage = { prompt_tokens: number; completion_tokens: number; cached_tokens: number }
 
-export type ModelReply = { text: string; toolCalls: ToolCall[]; usage: Usage }
+// `waited_ms` is the time spent waiting for a rate limit to pass.
+export type ModelReply = { text: string; toolCalls: ToolCall[]; usage: Usage; model: string; waited_ms: number }
 
 export type Model = {
   respond(request: {

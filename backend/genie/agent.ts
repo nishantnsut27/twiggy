@@ -11,8 +11,8 @@ import { buildMessages } from './context'
 import {
   finishTurn, publicCheckout, saveSteps, type PendingCheckout, type StartedTurn, type ToolStep, type TurnStatus,
 } from './conversation'
-import { toolProblem } from './guards'
-import { ModelUnavailableError, type Model, type ToolCall, type ToolDefinition } from './model'
+import { dropGeneralQuery, toolProblem } from './guards'
+import { ModelUnavailableError, type Model, type ToolCall, type ToolDefinition, type Usage } from './model'
 import { summarizeCart, summarizeMenu, summarizeOrder, summarizeSearch } from './results'
 import { connectTools, type ToolResult, type Tools } from './tools'
 
@@ -60,7 +60,8 @@ class TurnRunner {
   private readonly startedAt = Date.now()
   private readonly signal: AbortSignal
   private readonly interrupted: ToolStep[]
-  private readonly metrics = { model_calls: 0, tool_calls: 0, prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 }
+  private readonly metrics = { model_calls: 0, tool_calls: 0, prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0, waited_ms: 0 }
+  private readonly models: Record<string, Usage> = {}
   private pending: PendingCheckout | null = null
   private lastOrderId: string | null
   private tools!: Tools
@@ -93,7 +94,7 @@ class TurnRunner {
     }
 
     if (this.pending) turn.steps.push(checkoutStep(this.pending))
-    const metrics = { ...this.metrics, latency_ms: Date.now() - this.startedAt }
+    const metrics = { ...this.metrics, models: this.models, latency_ms: Date.now() - this.startedAt }
     await finishTurn(userId, turn, { status, metrics, pending: this.pending, lastOrderId: this.lastOrderId })
     console.log('genie_turn', JSON.stringify({ status, ...metrics }))
     // Sent only after the turn is saved, so an immediate yes finds the pending checkout.
@@ -140,9 +141,12 @@ class TurnRunner {
       this.signal.throwIfAborted()
       this.metrics.model_calls++
       const reply = await model.respond({ messages, tools: available, signal: this.signal, onText: (delta) => this.addText(delta) })
-      this.metrics.prompt_tokens += reply.usage.prompt_tokens
-      this.metrics.completion_tokens += reply.usage.completion_tokens
-      this.metrics.cached_tokens += reply.usage.cached_tokens
+      this.metrics.waited_ms += reply.waited_ms
+      const own = this.models[reply.model] ??= { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 }
+      for (const name of ['prompt_tokens', 'completion_tokens', 'cached_tokens'] as const) {
+        this.metrics[name] += reply.usage[name]
+        own[name] += reply.usage[name]
+      }
       if (!reply.toolCalls.length) {
         if (reply.text.trim()) return
         continue
@@ -168,7 +172,8 @@ class TurnRunner {
   }
 
   private async useTool(call: ToolCall, available: ToolDefinition[], seen: string) {
-    const args = parseArguments(call)
+    const parsed = parseArguments(call)
+    const args = parsed && call.name === 'search_restaurants' ? dropGeneralQuery(parsed) : parsed
     return this.traced(call.id, call.name, args ?? {}, async () => {
       if (!args) return { ok: false, code: 'invalid_arguments', message: 'Arguments must be a JSON object.' }
       if (!available.some(({ name }) => name === call.name)) {
@@ -210,7 +215,7 @@ class TurnRunner {
   private async applyResult(name: string, args: Record<string, unknown>, data: Record<string, unknown>): Promise<string> {
     const { emit } = this.input
     switch (name) {
-      case 'search_restaurants': return summarizeSearch(this.input.userId, data, args, this.profile)
+      case 'search_restaurants': return summarizeSearch(this.input.userId, data, args, this.profile, this.input.started.turn.message)
       case 'get_menu': return summarizeMenu(data, args, this.profile)
       case 'add_to_cart':
       case 'update_cart':

@@ -82,7 +82,7 @@ async function* readChunks(body: ReadableStream<Uint8Array>): AsyncGenerator<Chu
   }
 }
 
-async function requestReply(baseUrl: string, key: string, model: string, request: Request): Promise<ModelReply> {
+async function requestReply(baseUrl: string, key: string, model: string, request: Request): Promise<Omit<ModelReply, 'waited_ms'>> {
   const response = await fetch(baseUrl + '/chat/completions', {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
@@ -127,6 +127,7 @@ async function requestReply(baseUrl: string, key: string, model: string, request
   }
   if (!finished) throw new GroqError(502)
   return {
+    model,
     text,
     toolCalls: calls.filter(Boolean),
     usage: {
@@ -164,6 +165,7 @@ export function createGroqModel({ keys, baseUrl, models }: Config): Model {
       let streamed = false
       const tracked = { ...request, onText: (delta: string) => { streamed = true; request.onText(delta) } }
       let wait = 0
+      let waited = 0
 
       for (let round = 0; round < 2; round++) {
         for (const route of inOrder()) {
@@ -171,7 +173,7 @@ export function createGroqModel({ keys, baseUrl, models }: Config): Model {
           try {
             const reply = await requestReply(baseUrl, route.key, route.model, tracked)
             current.set(route.model, route.index)
-            return reply
+            return { ...reply, waited_ms: waited }
           } catch (error) {
             // Text already shown cannot be replaced, so the customer retries instead of seeing it twice.
             if (request.signal.aborted || streamed) throw error
@@ -182,7 +184,9 @@ export function createGroqModel({ keys, baseUrl, models }: Config): Model {
         }
         wait = Math.min(...routes.map(({ pausedUntil }) => pausedUntil)) - Date.now()
         if (round > 0 || wait > longestWait) break
+        const pauseStart = Date.now()
         await delay(Math.max(wait, 500), undefined, { signal: request.signal })
+        waited += Date.now() - pauseStart
       }
       const limited = routes.some((route) => route.limited && route.pausedUntil > Date.now())
       throw new ModelUnavailableError(limited, Math.ceil(Math.max(wait, 0) / 1000))
