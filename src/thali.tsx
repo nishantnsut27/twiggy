@@ -37,9 +37,13 @@ export function Thali({ city, cuisines = [], lids = 0, lit, closed = false, busy
   const state = useRef<ThaliState>({ city, cuisines, lids, lit, closed, busy })
   const grip = useRef<{ x: number; from: number; moved: boolean }>(undefined)
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [pictured, setPictured] = useState<string>()
   const list = cuisines.join()
   const covered = closed || lids > 0
   const still = stills[`./assets/thali/${covered ? 'cover' : city?.toLowerCase()}.webp`]
+
+  // The covered picture is for a placed order. A cart with dishes waits for the 3D thali, which shows how many there are.
+  const picture = status === 'failed' || (status === 'loading' && !(lids && !closed)) ? still : undefined
 
   useEffect(() => {
     let left = false
@@ -96,7 +100,8 @@ export function Thali({ city, cuisines = [], lids = 0, lit, closed = false, busy
 
   return (
     <div className={`thali is-${status}${onPick ? ' is-interactive' : ''}`} ref={box}>
-      {still && (status === 'failed' || (status === 'loading' && !(lids && !closed))) && <img src={still} alt="" width={1088} height={1008} />}
+      {picture && <img src={picture} alt="" width={1088} height={1008} onLoad={() => setPictured(picture)} />}
+      {status === 'loading' && (!picture || pictured !== picture) && <p className="thali-wait" aria-hidden="true"><span>Loading your thali…</span></p>}
       {status !== 'failed' && (
         <canvas ref={canvas} aria-hidden="true"
           onPointerDown={onPick && ((event) => {

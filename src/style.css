@@ -202,7 +202,15 @@ select {
 [data-cuisine='Desserts'] { --cuisine: #8a2f6b }
 [data-cuisine='Healthy'] { --cuisine: #4a6a1c }
 
-.cuisine-photo { display: block; flex-shrink: 0; overflow: hidden }
+.cuisine-photo { position: relative; display: block; flex-shrink: 0; overflow: hidden }
+/* Shown until a photo arrives. It waits a moment first, so it never flashes on a fast connection. */
+.photo-wait { position: absolute; z-index: 2; inset: 0; display: grid; place-content: center; justify-items: center; gap: 4px; container-type: size; color: #fff; font-size: .8125rem; font-weight: 600; animation: wait-in 300ms 250ms both }
+/* A half-arrived picture stays hidden behind its placeholder. */
+.cuisine-photo:has(.photo-wait) img, .thali:has(.thali-wait) img { opacity: 0 }
+.photo-wait svg { animation: wait-pulse 1.4s ease-in-out infinite alternate }
+@container (max-width: 80px) { .photo-wait > * { display: none } }
+@keyframes wait-in { from { opacity: 0 } }
+@keyframes wait-pulse { to { opacity: .45 } }
 .cuisine-photo img { display: block; width: 100%; height: 100%; object-fit: cover }
 
 .city-picker { display: flex; align-items: center; gap: 10px }
@@ -560,6 +568,9 @@ textarea { resize: vertical }
 .thali :is(canvas, img) { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain }
 .thali :is(canvas, img) { mask-image: linear-gradient(#000 88%, transparent) }
 .thali img { pointer-events: none }
+.thali-wait { position: absolute; z-index: 0; inset: 0; display: grid; place-items: center; pointer-events: none; animation: wait-in 300ms 250ms both }
+.thali-wait span { display: grid; place-items: center; position: relative; width: min(88%, 490px); max-height: 80%; aspect-ratio: 1.3; padding: 12px; border-radius: 50%; color: var(--ink); font: 600 1rem/1.3 var(--body); text-align: center }
+.thali-wait span::before { position: absolute; z-index: -1; inset: 0; content: ''; border: 3px solid rgb(29 23 18 / .26); border-radius: 50%; background: radial-gradient(closest-side, transparent 84%, rgb(29 23 18 / .14) 85% 87%, transparent 88%), rgb(255 255 255 / .4); animation: wait-pulse 1.4s ease-in-out infinite alternate }
 .thali.is-loading canvas { opacity: 0 }
 /* Sideways drags turn the thali. Up and down still scrolls the page. */
 .thali.is-interactive canvas { cursor: grab; touch-action: pan-y }
@@ -694,7 +705,7 @@ textarea { resize: vertical }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cart-bar, .cuisine-card, .cuisine-card > * { animation: none }
+  .cart-bar, .cuisine-card, .cuisine-card > *, .photo-wait svg, .thali-wait span::before { animation: none }
   .cuisine-row.is-lit :is(img, .cuisine-row-text) { transform: none }
   *, *::before, *::after { transition-duration: 1ms !important }
 }
