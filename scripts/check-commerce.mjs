@@ -5,6 +5,7 @@ import { withCommerceTestServer } from './commerce-test-server.mjs'
 
 let base
 let db
+let stopServer
 
 const password = 'twiggy-integration-password-29'
 const vegProfile = { city: 'Pune', diet: 'veg', allergens: [], budget: 500 }
@@ -373,9 +374,59 @@ async function verifyOrderFlow(user, other, f) {
   console.log('Both approval thresholds, checkout rollback, single-order concurrency, snapshots, owner isolation, delivery and cancellation passed.')
 }
 
+// The server shares this name with the test's own connection, which stays open.
+const serverConnections = "application_name = current_setting('application_name') AND pid <> pg_backend_pid()"
+const waitUntil = async (condition) => {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await condition()) return
+    await delay(50)
+  }
+  assert.fail('Timed out waiting for the server.')
+}
+const blocked = `${serverConnections} AND wait_event_type = 'Lock'`
+const terminate = async (which) =>
+  (await db.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE ${which}`)).rowCount
+
+// Holds a lock so that one cart request stays inside its transaction until the test decides what happens.
+async function blockedCart(token) {
+  await db.query('BEGIN')
+  await db.query('SELECT 1 FROM profiles FOR UPDATE')
+  const response = fetch(base + '/api/cart', { headers: { Authorization: 'Bearer ' + token } })
+  await waitUntil(async () => (await db.query(`SELECT 1 FROM pg_stat_activity WHERE ${blocked}`)).rowCount)
+  return { response }
+}
+
+async function verifyLostConnections(token) {
+  assert.deepEqual(await request('GET', '/healthz'), { ok: true })
+  const before = await cart(token)
+  assert(await terminate(serverConnections) > 0)
+  await delay(300)
+  assert.deepEqual(await cart(token), before)
+
+  const { response } = await blockedCart(token)
+  assert.equal(await terminate(blocked), 1)
+  assert.equal((await response).status, 500)
+  await db.query('ROLLBACK')
+  assert.deepEqual(await cart(token), before)
+  console.log('The server survived dropped idle connections and one lost inside a transaction.')
+}
+
+async function verifyShutdown(token) {
+  // Windows ends the process at once instead of delivering SIGTERM.
+  if (process.platform === 'win32') return console.log('Clean shutdown was not checked on Windows.')
+  const { response } = await blockedCart(token)
+  const exit = stopServer()
+  await waitUntil(async () => (await fetch(base + '/healthz')).status === 503)
+  await db.query('ROLLBACK')
+  assert.equal((await response).status, 200)
+  assert.deepEqual(await exit, [0, null])
+  console.log('SIGTERM refused new requests, finished the open one and exited cleanly.')
+}
+
 await withCommerceTestServer(async (fixture) => {
   base = fixture.base
   db = fixture.db
+  stopServer = fixture.stop
   await verifyCatalogue()
   await verifyAccounts()
 
@@ -389,4 +440,6 @@ await withCommerceTestServer(async (fixture) => {
   await verifyCart(first, second, f)
   await verifyConfirmations(first, second, f)
   await verifyOrderFlow(first, second, f)
+  await verifyLostConnections(first)
+  await verifyShutdown(first)
 })

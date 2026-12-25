@@ -10,6 +10,7 @@ export async function withCommerceTestServer(run, extraEnv = {}) {
   const schema = 'twiggy_check_' + randomBytes(8).toString('hex')
   const connection = new URL(config)
   connection.searchParams.set('options', '-c search_path=' + schema)
+  connection.searchParams.set('application_name', schema)
   const connectionString = connection.toString()
   const env = { ...process.env, ...extraEnv, DATABASE_URL: connectionString, PORT: '0' }
   const root = new pg.Client({ connectionString: config })
@@ -67,7 +68,7 @@ export async function withCommerceTestServer(run, extraEnv = {}) {
     assert.match(script('backend/migrate.ts'), /Applied migrations:/)
     assert.match(script('backend/migrate.ts'), /up to date/)
     const base = await startServer()
-    await run({ base, db, log: () => serverLog })
+    await run({ base, db, log: () => serverLog, stop: () => { server.kill('SIGTERM'); return serverExit } })
   } catch (error) {
     if (serverOutput) console.error(serverOutput.trim())
     throw error

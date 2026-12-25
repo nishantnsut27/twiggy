@@ -1,5 +1,6 @@
 import express from 'express'
 import { resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { pool } from './db'
 import { commerceApi } from './commerce-api'
 import { getMenu } from './menu'
@@ -7,6 +8,24 @@ import { ApiError } from './http'
 import { mcp } from './mcp/transport'
 
 const app = express()
+const longestDrain = 8_000
+let openRequests = 0
+let stopping = false
+
+app.use((req, res, next) => {
+  // Genie replies call /mcp on this same server, so those calls must still work while the replies finish.
+  const ownToolCall = req.path === '/mcp' && /^(?:::ffff:)?127\./.test(req.socket.remoteAddress ?? '')
+  if (stopping && !ownToolCall) {
+    res.status(503).set({ Connection: 'close', 'Retry-After': '10' })
+      .json({ code: 'server_restarting', error: 'Twiggy is restarting. Try again in a moment.' })
+    return
+  }
+  openRequests++
+  res.once('close', () => { openRequests-- })
+  next()
+})
+// Leaves the database out on purpose. A monitor calling this would otherwise keep it awake all day.
+app.get('/healthz', (_req, res) => { res.json({ ok: true }) })
 app.get('/api/restaurants', async (req, res) => {
   const city = req.query.city
   if (city !== undefined && typeof city !== 'string') {
@@ -51,3 +70,17 @@ const server = app.listen(port, () => {
   const address = server.address()
   console.log('Twiggy catalogue on port', typeof address === 'object' && address ? address.port : port)
 })
+
+async function stop() {
+  if (stopping) return
+  stopping = true
+  const deadline = Date.now() + longestDrain
+  while (openRequests && Date.now() < deadline) await delay(50)
+  server.close()
+  server.closeAllConnections()
+  // A reply cut off above still saves its unfinished turn.
+  await delay(500)
+  await pool.end()
+  process.exit(0)
+}
+process.on('SIGTERM', () => void stop())
