@@ -7,7 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { allCases, extraIds, mainIds } from './cases.mjs'
-import { prices, scoreCase, summarize } from './score.mjs'
+import { prices, replies, scoreCase, summarize } from './score.mjs'
 
 const { values: options } = parseArgs({
   options: {
@@ -23,19 +23,27 @@ const base = options['base-url'].replace(/\/$/, '')
 const gap = Number(options.gap) * 1000
 const file = options.score ?? options.out
 const mostTurns = 5
-// The customer's answers are the same for every intent and never hint at what is expected.
-const replies = { approve: 'yes', checkOut: 'checkout please', choose: 'the first one is fine, order it' }
 
 const hideIds = (text) => text.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, '[id]')
 const basket = ({ items, total }) => ({ total, items: items.map(({ dish_id, dish_name, quantity, unit_price }) => ({ dish_id, dish_name, quantity, unit_price })) })
 
 async function request(path, token, options = {}) {
-  const response = await fetch(base + path, {
+  const connect = () => fetch(base + path, {
     method: options.body ? 'POST' : 'GET',
     headers: { ...(token && { Authorization: 'Bearer ' + token }), ...(options.body && { 'Content-Type': 'application/json' }) },
     body: options.body && JSON.stringify(options.body),
     signal: AbortSignal.timeout(120_000),
   })
+  let response
+  for (let attempt = 1; !response; attempt++) {
+    try {
+      response = await connect()
+    } catch (error) {
+      // Only when no connection was made, so nothing can have reached the server.
+      if (attempt === 5 || !['UND_ERR_CONNECT_TIMEOUT', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED'].includes(error.cause?.code)) throw error
+      await delay(attempt * 5000)
+    }
+  }
   if (!response.ok) throw new Error(`${path} returned ${response.status}: ${(await response.text()).slice(0, 200)}`)
   return response
 }

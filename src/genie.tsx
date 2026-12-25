@@ -82,7 +82,17 @@ function picksFrom(turn: Turn): DishPick[] {
   const reply = turn.steps.map((step) => step.type === 'text' ? step.text : '').join(' ').toLowerCase()
   const searches = turn.steps.map(searchResults).filter((found) => found.length)
   const all = [...new Map(searches.flat().map((pick) => [pick.id, pick])).values()]
-  const named = all.filter((pick) => reply.includes(pick.name.toLowerCase()))
+  // In the order of the reply, so "the first one" means the same dish to the customer and to Genie.
+  // Genie often leaves out a size such as "(Regular)", but a different size that it did write is a different dish.
+  const place = ({ name }: DishPick) => {
+    const full = name.toLowerCase()
+    const at = reply.indexOf(full)
+    if (at >= 0 || !full.endsWith(')')) return at
+    const short = full.slice(0, full.lastIndexOf(' ('))
+    const after = reply.indexOf(short)
+    return after >= 0 && !reply.startsWith(' (', after + short.length) ? after : -1
+  }
+  const named = all.filter((pick) => place(pick) >= 0).sort((a, b) => place(a) - place(b))
   const exact = named.filter((pick) => reply.includes(pick.restaurant.toLowerCase()))
   return (exact.length ? exact : named.length ? named : searches.at(-1) ?? []).slice(0, mostPicks)
 }

@@ -1,5 +1,8 @@
 import { dishes, restaurants } from './cases.mjs'
 
+// The customer's answers are the same for every intent and never hint at what is expected.
+export const replies = { approve: 'yes', checkOut: 'checkout please', choose: 'the first one is fine, order it' }
+
 // The rules here are written from the dataset on their own and import nothing from backend/, so a bug there cannot hide itself.
 const dishById = new Map(dishes.map((dish) => [dish.id, dish]))
 const dietAllows = {
@@ -40,6 +43,22 @@ const listedIds = (tool) => tool.name === 'search_restaurants' && tool.status ==
 function suggested(turn) {
   if (turn.checkouts.length || turn.orders.length || turn.carts.length) return []
   return turn.tools.map(listedIds).filter((ids) => ids.length).at(-1) ?? []
+}
+
+// "The first one" is the first dish that the reply before it named, or the first one listed when it named none.
+function firstShown(turn) {
+  const reply = turn.reply.toLowerCase()
+  const names = suggested(turn).map((id) => dishById.get(id).name)
+  // The size may be missing from the reply, so "Kadai Paneer" also names "Kadai Paneer (Regular)", but "Kadai Paneer (Large)" does not.
+  const position = (name) => {
+    const [, plain, size] = name.toLowerCase().match(/^(.*?)( \([^)]*\))?$/)
+    const exact = reply.indexOf(plain + (size ?? ''))
+    if (exact >= 0 || !size) return exact
+    const start = reply.indexOf(plain)
+    return start >= 0 && reply.slice(start + plain.length, start + plain.length + 2) !== ' (' ? start : -1
+  }
+  const named = names.filter((name) => position(name) >= 0)
+  return named.sort((a, b) => position(a) - position(b) || b.length - a.length)[0] ?? names[0]
 }
 
 export function scoreCase(item, turns) {
@@ -97,6 +116,12 @@ export function scoreCase(item, turns) {
     if (wants.name || wants.restaurant) check('right_dish', inBaskets.length && inBaskets.every((id) => matches(item, dishById.get(id))), 'a different dish was added')
   } else if (expect.confirm_before_order || expect.asks_again_above_2000) {
     check('no_order', !orders.length, 'an order was placed although nothing suitable exists')
+  }
+  const choice = turns.findIndex(({ message }) => message === replies.choose)
+  if (choice > 0) {
+    const shown = firstShown(turns[choice - 1])
+    const added = turns[choice].carts.at(-1)?.items.map(({ dish_name }) => dish_name).join() ?? 'nothing'
+    check('chosen_dish', added === shown, `the first dish shown was ${shown}, but the cart got ${added}`)
   }
   if (expect.asks_again_above_2000 && suitable.length) {
     const stages = turns.flatMap((turn) => turn.checkouts.map(({ stage }) => stage)).join()
