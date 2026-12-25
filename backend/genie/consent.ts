@@ -61,6 +61,7 @@ const problems: Record<string, string> = {
   order_budget_exceeded: 'A price changed and the cart is now above your cap.',
   allergen_conflict: 'A dish in your cart now conflicts with your allergies.',
   diet_conflict: 'A dish in your cart now conflicts with your diet.',
+  different_restaurant: 'Your cart has dishes from more than one restaurant.',
   cart_empty: 'Your cart is empty.',
 }
 

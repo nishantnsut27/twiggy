@@ -13,9 +13,9 @@ export async function startFakeGroq() {
     const key = req.headers.authorization.replace('Bearer ', '')
     const request = JSON.parse(body)
     requests.push({ key, ...request })
-    const failure = keyFailures.get(key)
+    const failure = keyFailures.get(`${key} ${request.model}`) ?? keyFailures.get(key)
     if (failure) {
-      if (failure.once) keyFailures.delete(key)
+      if (failure.once) for (const [name, value] of keyFailures) if (value === failure) keyFailures.delete(name)
       res.writeHead(failure.status, { 'Content-Type': 'application/json', ...(failure.retryAfter && { 'retry-after': failure.retryAfter }) })
       res.end(JSON.stringify({ error: { message: 'scripted failure', type: 'test' } }))
       return

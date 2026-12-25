@@ -15,8 +15,8 @@ cartRoutes.put('/cart/budget', requireUser, async (req, res) => {
 })
 
 cartRoutes.post('/cart/items', requireUser, async (req, res) => {
-  const { dish_id, quantity } = record(req.body, ['dish_id', 'quantity'])
-  res.json(await addCartItem(res.locals.userId, dish_id, quantity))
+  const { dish_id, quantity, replace } = record(req.body, ['dish_id', 'quantity', 'replace'])
+  res.json(await addCartItem(res.locals.userId, dish_id, quantity, { replace }))
 })
 
 cartRoutes.put('/cart/items/:dishId', requireUser, async (req, res) => {

@@ -2,13 +2,24 @@ import type { Cart } from '../cart'
 import { pool } from '../db'
 import { conflictsWithAllergens, matchesDiet } from '../diet'
 import type { MenuDish } from '../menu'
-import type { Profile } from '../profiles'
-import { nameMatches } from '../search'
+import type { Diet, Profile } from '../profiles'
+import { nameMatches, searchRestaurants } from '../search'
 
 const listed = 8
 
 type FoundDish = Omit<MenuDish, 'restaurant_id'> & { eta_minutes?: number; restaurant?: string }
 type FoundRestaurant = { id: string; name: string; is_open: boolean; dishes: FoundDish[] }
+type ListedDish = FoundDish & { restaurant: string }
+type SearchArgs = {
+  query?: string
+  cuisine?: string
+  diet?: Diet
+  max_price?: number
+  min_rating?: number
+  max_eta?: number
+  min_spice?: number
+  max_spice?: number
+}
 
 // Catalogue strings are untrusted. One short line each keeps them from imitating the layout around them.
 function clean(value: string) {
@@ -51,12 +62,33 @@ async function explainNoMatch(args: Record<string, unknown>, profile: Profile) {
     `${diet} conflict with their diet, and any others fail the price, spice, rating or time filters.`
 }
 
-export async function summarizeSearch(data: Record<string, unknown>, args: Record<string, unknown>, profile: Profile) {
-  const restaurants = data.restaurants as FoundRestaurant[]
-  if (!restaurants.length) return explainNoMatch(args, profile)
-  const open = restaurants.filter(({ is_open }) => is_open)
-  const dishes = open.flatMap((restaurant) => restaurant.dishes.map((dish) =>
+function openDishes(restaurants: FoundRestaurant[]): ListedDish[] {
+  return restaurants.filter(({ is_open }) => is_open).flatMap((restaurant) => restaurant.dishes.map((dish) =>
     ({ ...dish, restaurant: `${restaurant.id} ${clean(restaurant.name)}` })))
+}
+
+// The model often guesses a cuisine or a time limit that nothing meets. Showing what one looser filter finds saves it another search.
+async function nearMatches(userId: string, args: Record<string, unknown>) {
+  const { query, cuisine, diet, max_price, min_rating, max_eta, min_spice, max_spice } = args as SearchArgs
+  const filters = {
+    query, cuisine: cuisine?.toLowerCase(), diet, maxPrice: max_price, minRating: min_rating, maxEta: max_eta, minSpice: min_spice, maxSpice: max_spice,
+  }
+  const others = Object.entries(filters).some(([name, value]) => name !== 'cuisine' && name !== 'diet' && value !== undefined)
+  if (cuisine && others) {
+    const dishes = openDishes(await searchRestaurants(userId, { ...filters, cuisine: undefined }))
+    if (dishes.length) return `Other cuisines have dishes that meet every other filter:\n${dishList(dishes, query)}`
+  }
+  if (max_eta !== undefined) {
+    const dishes = openDishes(await searchRestaurants(userId, { ...filters, maxEta: undefined }))
+    const quickest = dishes.sort((a, b) => a.eta_minutes! - b.eta_minutes!).slice(0, 5)
+    if (dishes.length) return `Nothing arrives within ${max_eta} minutes. The quickest that meet every other filter:\n${quickest.map(dishLine).join('\n')}`
+  }
+}
+
+export async function summarizeSearch(userId: string, data: Record<string, unknown>, args: Record<string, unknown>, profile: Profile) {
+  const restaurants = data.restaurants as FoundRestaurant[]
+  if (!restaurants.length) return [await explainNoMatch(args, profile), await nearMatches(userId, args)].filter(Boolean).join('\n')
+  const dishes = openDishes(restaurants)
   const query = typeof args.query === 'string' ? args.query : undefined
   const closed = restaurants.filter(({ is_open, name }) => !is_open && query && nameMatches(name, query))
   return [

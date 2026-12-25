@@ -104,7 +104,7 @@ async function verifyCatalogueAndCart(first, second, db, dish, allergenDish) {
   console.log('search, menu, allergens, closed restaurant, isolated carts and atomic budget checks passed.')
 }
 
-async function verifyCartUpdates(client, db, dish, allergenDish, other) {
+async function verifyCartUpdates(client, db, dish, allergenDish, other, elsewhere) {
   const set = (...lines) => ({ items: lines.map(([{ id }, quantity]) => ({ dish_id: id, quantity })) })
   const initial = await call(client, 'add_to_cart', add(dish, 2))
   assert.deepEqual(await call(client, 'update_cart', set([dish, 2])), initial)
@@ -118,6 +118,10 @@ async function verifyCartUpdates(client, db, dish, allergenDish, other) {
   await expectCode(client, 'update_cart', { items: [] }, 'invalid_input')
   assert.deepEqual(await call(client, 'view_cart'), before)
 
+  await expectCode(client, 'add_to_cart', add(elsewhere), 'different_restaurant')
+  await expectCode(client, 'update_cart', set([dish, 1], [elsewhere, 1]), 'different_restaurant')
+  assert.equal((await call(client, 'update_cart', set([dish, 0], [elsewhere, 1]))).items[0].dish_id, elsewhere.id)
+  await call(client, 'update_cart', set([elsewhere, 0], [dish, 3]))
   const swapped = await call(client, 'update_cart', set([dish, 0], [other, 1]))
   assert.deepEqual(swapped.items.map(({ dish_id, quantity }) => [dish_id, quantity]), [[other.id, 1]])
   const capped = await call(client, 'update_cart', { items: [], order_budget: swapped.total })
@@ -275,8 +279,9 @@ await withCommerceTestServer(async ({ base, db }) => {
   )
   const dish = rows.find(({ allergens }) => !allergens.includes('dairy'))
   const allergenDish = rows.find(({ allergens }) => allergens.includes('dairy'))
-  const other = rows.find(({ id, allergens }) => id !== dish?.id && !allergens.includes('dairy'))
-  assert(dish && allergenDish && other)
+  const other = rows.find(({ id, allergens, restaurant_id }) => id !== dish?.id && restaurant_id === dish?.restaurant_id && !allergens.includes('dairy'))
+  const elsewhere = rows.find(({ allergens, restaurant_id }) => restaurant_id !== dish?.restaurant_id && !allergens.includes('dairy'))
+  assert(dish && allergenDish && other && elsewhere)
   await db.query('UPDATE dishes SET price = 100 WHERE id = $1', [dish.id])
   const first = await connect(url, token)
   try {
@@ -287,7 +292,7 @@ await withCommerceTestServer(async ({ base, db }) => {
       await verifySearchFilters(first, dish)
       const capped = await connect(url, await mintToken(base, ['dairy']))
       try {
-        await verifyCartUpdates(capped, db, dish, allergenDish, other)
+        await verifyCartUpdates(capped, db, dish, allergenDish, other, elsewhere)
       } finally {
         await capped.close()
       }

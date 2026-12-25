@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
+import { promisify } from 'node:util'
 import pg from 'pg'
+
+const execute = promisify(execFile)
 
 export async function withCommerceTestServer(run, extraEnv = {}) {
   const config = process.env.COMMERCE_TEST_DATABASE_URL
@@ -16,7 +19,7 @@ export async function withCommerceTestServer(run, extraEnv = {}) {
   const root = new pg.Client({ connectionString: config })
   const db = new pg.Client({ connectionString })
 
-  const childOptions = { env, encoding: 'utf8', timeout: 30_000 }
+  const childOptions = { env, timeout: 60_000 }
   let server
   let serverExit
   let serverOutput = ''
@@ -24,10 +27,9 @@ export async function withCommerceTestServer(run, extraEnv = {}) {
   let schemaCreated = false
   let dbConnected = false
 
-  function script(path) {
-    const result = spawnSync(process.execPath, ['--import', 'tsx', path], childOptions)
-    assert.equal(result.status, 0, result.error?.message ?? result.stderr)
-    return result.stdout
+  // Two of these can run at once, so a slow script must not block the other server's start.
+  async function script(path) {
+    return (await execute(process.execPath, ['--import', 'tsx', path], childOptions)).stdout
   }
 
   async function startServer() {
@@ -35,7 +37,7 @@ export async function withCommerceTestServer(run, extraEnv = {}) {
     serverExit = once(server, 'exit')
     server.stderr.on('data', (chunk) => { serverOutput += chunk; serverLog += chunk })
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('Server startup timed out. ' + serverOutput)), 15_000)
+      const timeout = setTimeout(() => reject(new Error('Server startup timed out. ' + serverOutput)), 45_000)
       let output = ''
       server.stdout.on('data', (chunk) => {
         output += chunk
@@ -63,10 +65,10 @@ export async function withCommerceTestServer(run, extraEnv = {}) {
     schemaCreated = true
     await db.connect()
     dbConnected = true
-    script('backend/seed.ts')
-    script('backend/seed.ts')
-    assert.match(script('backend/migrate.ts'), /Applied migrations:/)
-    assert.match(script('backend/migrate.ts'), /up to date/)
+    await script('backend/seed.ts')
+    await script('backend/seed.ts')
+    assert.match(await script('backend/migrate.ts'), /Applied migrations:/)
+    assert.match(await script('backend/migrate.ts'), /up to date/)
     const base = await startServer()
     await run({ base, db, log: () => serverLog, stop: () => { server.kill('SIGTERM'); return serverExit } })
   } catch (error) {

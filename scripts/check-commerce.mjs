@@ -129,12 +129,19 @@ async function fixtures() {
     assert(result, 'Expected an open restaurant fixture in Pune')
     return result
   }
+  // Dishes that share a cart come from one restaurant.
+  const plain = (row) => row.veg_type === 'veg' && row.jain_friendly && !row.allergens.length
+  const regular = (row) => row.veg_type === 'veg' && !row.jain_friendly
+  const veg = dish((row) => plain(row) && rows.some((other) => regular(other) && other.restaurant_id === row.restaurant_id))
+  const egg = dish((row) => row.veg_type === 'egg')
   return {
-    veg: dish((row) => row.veg_type === 'veg' && row.jain_friendly && !row.allergens.length),
-    regularVeg: dish((row) => row.veg_type === 'veg' && !row.jain_friendly),
-    egg: dish((row) => row.veg_type === 'egg'),
+    veg,
+    regularVeg: dish((row) => regular(row) && row.restaurant_id === veg.restaurant_id),
+    egg,
+    eggSide: dish((row) => row.veg_type === 'veg' && row.restaurant_id === egg.restaurant_id),
     meat: dish((row) => row.veg_type === 'nonveg'),
     allergen: dish((row) => row.allergens.includes('peanut')),
+    elsewhere: dish((row) => row.veg_type === 'veg' && row.jain_friendly && row.restaurant_id !== veg.restaurant_id),
   }
 }
 
@@ -226,7 +233,7 @@ async function verifyCart(user, other, f) {
   assert.deepEqual(await cart(user), before)
 
   const egg = await evalUser({ ...vegProfile, diet: 'eggetarian' })
-  await add(egg, f.veg)
+  await add(egg, f.eggSide)
   await add(egg, f.egg)
   await add(egg, f.meat, 1, { status: 409, code: 'diet_conflict' })
   assert.equal((await cart(egg)).items.length, 2)
@@ -249,6 +256,27 @@ async function verifyCart(user, other, f) {
   assert.deepEqual(await remove(other, f.veg), emptyCart)
   assert.equal((await cart(user)).items[0].quantity, 1)
   console.log('Isolated carts, concurrent adds, all four diets, allergen conflicts, quantities and rollback passed.')
+}
+
+async function verifyOneRestaurant(f) {
+  const token = await evalUser({ ...vegProfile, budget: undefined })
+  const start = await add(token, f.veg, 2)
+  await add(token, f.elsewhere, 1, { status: 409, code: 'different_restaurant' })
+  assert.deepEqual(await cart(token), start)
+
+  const swap = (dish, options) => request('POST', '/api/cart/items', { token, body: { dish_id: dish.id, quantity: 1, replace: true }, ...options })
+  await swap(f.meat, { status: 409, code: 'diet_conflict' })
+  assert.deepEqual(await cart(token), start)
+  assert.deepEqual((await swap(f.elsewhere)).items.map(({ dish_id, quantity }) => [dish_id, quantity]), [[f.elsewhere.id, 1]])
+  assert.equal((await swap(f.elsewhere)).items[0].quantity, 2)
+
+  // A cart from before this rule can be read and repaired, but not ordered.
+  await db.query('INSERT INTO cart_items (user_id, dish_id, quantity) SELECT user_id, $1, 1 FROM cart_items WHERE dish_id = $2', [f.veg.id, f.elsewhere.id])
+  assert.equal((await cart(token)).items.length, 2)
+  await preview(token, 409, 'different_restaurant')
+  await remove(token, f.veg)
+  await preview(token)
+  console.log('One cart holds one restaurant, and starting a new cart is all or nothing.')
 }
 
 async function verifyConfirmations(user, other, f) {
@@ -476,6 +504,7 @@ await withCommerceTestServer(async (fixture) => {
   await verifyOrderBudget(f)
   await verifySearch(first, f.veg)
   await verifyCart(first, second, f)
+  await verifyOneRestaurant(f)
   await verifyConfirmations(first, second, f)
   await verifyOrderFlow(first, second, f)
   await verifyLostConnections(first)

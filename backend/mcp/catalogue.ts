@@ -25,7 +25,7 @@ export function registerCatalogueTools(server: McpServer, userId: string) {
       query: z.string().trim().min(1).max(100).optional()
         .describe('Words from a dish or restaurant name, singular, such as "paneer biryani".'),
       cuisine: z.string().trim().min(1).max(100).optional()
-        .describe('One of: Biryani, Chinese, Desserts, Healthy, North Indian, Seafood, South Indian, Street Food.'),
+        .describe('Leave out unless the customer asks for this kind of food. One of: Biryani, Chinese, Desserts, Healthy, North Indian, Seafood, South Indian, Street Food.'),
       diet: z.enum(['veg', 'jain', 'eggetarian', 'nonveg']).optional(),
       max_price: integer.optional(),
       min_rating: z.number().min(0).max(5).optional(),

@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { ModelUnavailableError, type Model, type ModelMessage, type ModelReply, type ToolCall } from './model'
 
 type Request = Parameters<Model['respond']>[0]
-type Config = { keys: string[]; baseUrl: string; model: string }
+type Config = { keys: string[]; baseUrl: string; models: string[] }
 type Chunk = {
   choices?: {
     delta?: {
@@ -25,6 +25,9 @@ const attemptTimeout = 30_000
 const longestWait = 25_000
 const rejectedKeyPause = 10 * 60_000
 const minimumKeys = 3
+const mainModel = 'openai/gpt-oss-120b'
+// Groq counts each model's limits separately, so this one can still answer when the main model is used up on every key.
+const spareModel = 'openai/gpt-oss-20b'
 
 class GroqError extends Error {
   constructor(readonly status: number, readonly retryAfter = 0) {
@@ -43,7 +46,7 @@ export function groqConfig(env: NodeJS.ProcessEnv): Config | undefined {
   return {
     keys,
     baseUrl: env.GROQ_BASE_URL || 'https://api.groq.com/openai/v1',
-    model: env.GROQ_MODEL || 'openai/gpt-oss-120b',
+    models: [...new Set([env.GROQ_MODEL || mainModel, spareModel])],
   }
 }
 
@@ -79,12 +82,12 @@ async function* readChunks(body: ReadableStream<Uint8Array>): AsyncGenerator<Chu
   }
 }
 
-async function requestReply(config: Config, key: string, request: Request): Promise<ModelReply> {
-  const response = await fetch(config.baseUrl + '/chat/completions', {
+async function requestReply(baseUrl: string, key: string, model: string, request: Request): Promise<ModelReply> {
+  const response = await fetch(baseUrl + '/chat/completions', {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: config.model,
+      model,
       messages: request.messages.map(toGroqMessage),
       tools: request.tools.map((tool) => ({ type: 'function', function: tool })),
       stream: true,
@@ -134,43 +137,55 @@ async function requestReply(config: Config, key: string, request: Request): Prom
   }
 }
 
-export function createGroqModel(config: Config): Model {
-  const { keys } = config
-  const pausedUntil = keys.map(() => 0)
-  let current = 0
+export function createGroqModel({ keys, baseUrl, models }: Config): Model {
+  const routes = models.flatMap((model) => keys.map((key, index) => ({ model, key, index, pausedUntil: 0, limited: false })))
+  const current = new Map(models.map((model) => [model, 0]))
+
+  function pause(route: typeof routes[number], { status, retryAfter }: GroqError) {
+    route.limited = status === 429
+    if (route.limited) route.pausedUntil = Date.now() + Math.max(retryAfter, 1) * 1000
+    // A rejected key fails for every model.
+    if (status === 401 || status === 403) {
+      for (const other of routes) if (other.key === route.key) other.pausedUntil = Date.now() + rejectedKeyPause
+    }
+  }
+
+  // Every key for the main model comes first, starting with the one that worked last.
+  function inOrder() {
+    return models.flatMap((model) => {
+      const own = routes.filter((route) => route.model === model)
+      const first = current.get(model)!
+      return [...own.slice(first), ...own.slice(0, first)]
+    })
+  }
 
   return {
     async respond(request) {
       let streamed = false
       const tracked = { ...request, onText: (delta: string) => { streamed = true; request.onText(delta) } }
-      let rateLimited = false
+      let wait = 0
 
       for (let round = 0; round < 2; round++) {
-        const first = current
-        for (let offset = 0; offset < keys.length; offset++) {
-          const index = (first + offset) % keys.length
-          if (pausedUntil[index] > Date.now()) continue
+        for (const route of inOrder()) {
+          if (route.pausedUntil > Date.now()) continue
           try {
-            const reply = await requestReply(config, keys[index], tracked)
-            current = index
+            const reply = await requestReply(baseUrl, route.key, route.model, tracked)
+            current.set(route.model, route.index)
             return reply
           } catch (error) {
             // Text already shown cannot be replaced, so the customer retries instead of seeing it twice.
             if (request.signal.aborted || streamed) throw error
-            const { status, retryAfter } = error instanceof GroqError ? error : new GroqError(0)
-            console.warn(`Groq key ${index + 1} of ${keys.length} failed with status ${status || 'network error'}.`)
-            if (status === 429) {
-              rateLimited = true
-              pausedUntil[index] = Date.now() + Math.max(retryAfter, 1) * 1000
-            }
-            if (status === 401 || status === 403) pausedUntil[index] = Date.now() + rejectedKeyPause
+            const problem = error instanceof GroqError ? error : new GroqError(0)
+            console.warn(`Groq key ${route.index + 1} of ${keys.length} failed with status ${problem.status || 'network error'} on ${route.model}.`)
+            pause(route, problem)
           }
         }
-        const wait = Math.min(...pausedUntil) - Date.now()
+        wait = Math.min(...routes.map(({ pausedUntil }) => pausedUntil)) - Date.now()
         if (round > 0 || wait > longestWait) break
         await delay(Math.max(wait, 500), undefined, { signal: request.signal })
       }
-      throw new ModelUnavailableError(rateLimited)
+      const limited = routes.some((route) => route.limited && route.pausedUntil > Date.now())
+      throw new ModelUnavailableError(limited, Math.ceil(Math.max(wait, 0) / 1000))
     },
   }
 }

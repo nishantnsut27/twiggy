@@ -21,7 +21,7 @@ export type Model = {
 }
 
 export class ModelUnavailableError extends Error {
-  constructor(readonly rateLimited: boolean) {
+  constructor(readonly rateLimited: boolean, readonly retrySeconds = 0) {
     super('The language model is unavailable.')
   }
 }

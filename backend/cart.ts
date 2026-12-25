@@ -85,6 +85,12 @@ export function validateCart(lines: CartLine[], profile: Profile, requireOpen = 
       throw new ApiError(409, 'restaurant_closed', `Restaurant ${line.restaurant_id} is closed.`)
     }
   }
+  // One order has one kitchen, one rider and one status, so it comes from one restaurant.
+  const restaurants = [...new Set(lines.map((line) => line.restaurant_id))]
+  if (restaurants.length > 1) {
+    throw new ApiError(409, 'different_restaurant', `One order comes from one restaurant, and this cart would mix ${restaurants.join(' and ')}. ` +
+      'Ask the customer which one to keep, then set the other dishes to 0.')
+  }
 }
 
 async function advanceCartVersion(client: PoolClient, userId: string) {
@@ -114,12 +120,22 @@ export async function setOrderBudget(userId: string, value: unknown) {
   })
 }
 
-async function writeCartItem(userId: string, rawDishId: unknown, rawQuantity: unknown, add: boolean, rawBudget?: unknown) {
+type AddOptions = { budget?: unknown; replace?: unknown }
+
+async function writeCartItem(userId: string, rawDishId: unknown, rawQuantity: unknown, add: boolean, { budget: rawBudget, replace }: AddOptions = {}) {
   const id = dishId(rawDishId)
   const quantity = integer(rawQuantity, 'Quantity', 1)
   const budget = rawBudget === undefined ? undefined : integer(rawBudget, 'Order budget')
+  if (replace !== undefined && typeof replace !== 'boolean') badInput('Replace must be true or false.')
   return transaction(async (client) => {
     const profile = await loadProfile(client, userId, true)
+    if (replace) {
+      await client.query(
+        `DELETE FROM cart_items c USING dishes d WHERE c.user_id = $1 AND d.id = c.dish_id
+           AND d.restaurant_id <> (SELECT restaurant_id FROM dishes WHERE id = $2)`,
+        [userId, id],
+      )
+    }
     const { rows: [existing] } = await client.query<{ quantity: number }>(
       'SELECT quantity FROM cart_items WHERE user_id = $1 AND dish_id = $2',
       [userId, id],
@@ -148,8 +164,9 @@ async function writeCartItem(userId: string, rawDishId: unknown, rawQuantity: un
   })
 }
 
-export function addCartItem(userId: string, id: unknown, quantity: unknown, budget?: unknown) {
-  return writeCartItem(userId, id, quantity, true, budget)
+// `replace` starts a new cart: dishes from any other restaurant leave in the same change, and stay if the new dish is refused.
+export function addCartItem(userId: string, id: unknown, quantity: unknown, options?: AddOptions) {
+  return writeCartItem(userId, id, quantity, true, options)
 }
 
 export function setCartQuantity(userId: string, id: unknown, quantity: unknown) {

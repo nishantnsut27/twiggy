@@ -2,12 +2,15 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readConsent } from '../backend/genie/consent.ts'
+import { hindiCounts } from '../backend/genie/numbers.ts'
 import { groqConfig } from '../backend/genie/groq.ts'
 import { createLimiter } from '../backend/limits.ts'
 import { withCommerceTestServer } from './commerce-test-server.mjs'
 import { startFakeGroq } from './fake-groq.mjs'
 
 const keys = ['test-key-one', 'test-key-two', 'test-key-three']
+const mainModel = 'openai/gpt-oss-120b'
+const spareModel = 'openai/gpt-oss-20b'
 const keyEnv = (values) => Object.fromEntries(values.map((key, index) => [`GROQ_API_KEY_${index + 1}`, key]))
 const fake = await startFakeGroq()
 const tokens = []
@@ -90,6 +93,14 @@ function verifyConsentWords() {
     assert.equal(readConsent(word), 'other', word)
   }
   console.log('Consent list accepts plain yes forms only.')
+}
+
+function verifyHindiCounts() {
+  for (const [message, expected] of [
+    ['Do dosa, less spicy', 'do = 2'], ['teen idli bhi add kar do', 'teen = 3'], ['do vada aur ek dosa', 'do = 2, ek = 1'], ['mujhe do momos', 'do = 2'],
+    ['Do you have dosa?', ''], ['dosa add kar do', ''], ['add kar do please', ''], ['Do not add egg', ''], ['paneer for two', ''],
+  ]) assert.equal(hindiCounts(message), expected, message)
+  console.log('Hindi numbers are told apart from the English "do" and the request "kar do".')
 }
 
 async function verifyEdits(f) {
@@ -202,6 +213,17 @@ async function verifySearchSummaries(f) {
   const allergic = await customer({ city: 'Chennai', diet: 'nonveg', allergens: ['shellfish'] })
   const prawns = await say(allergic, 'prawn curry', [call('search_restaurants', { query: 'prawn curry' }), ok])
   assert.match(prawns.tools[0].result, /Chennai has 23 by that name or cuisine: 23 conflict with the customer's allergies/)
+
+  const guest = await customer({ city: 'Hyderabad' })
+  const paneer = await say(guest, 'paneer for two', [call('search_restaurants', { query: 'paneer', cuisine: 'North Indian' }), ok])
+  assert.match(paneer.tools[0].result, /Other cuisines have dishes that meet every other filter:\nD\d{4} .*Paneer/)
+  const quick = await say(guest, 'right now', [call('search_restaurants', { max_eta: 5 }), ok])
+  const minutes = [...quick.tools[0].result.matchAll(/ \| (\d+) min \| /g)].map(([, value]) => Number(value))
+  assert.match(quick.tools[0].result, /Nothing arrives within 5 minutes/)
+  assert.deepEqual(minutes, minutes.toSorted((a, b) => a - b))
+  assert.equal(minutes.length, 5)
+  const chinese = await say(guest, 'chinese food', [call('search_restaurants', { cuisine: 'Chinese' }), ok])
+  assert.equal(chinese.tools[0].result, 'No matches. Nothing in Hyderabad has that name or cuisine.')
   console.log('Search results stay short, hide closed restaurants and explain empty matches.')
 }
 
@@ -362,6 +384,34 @@ async function verifyIsolation(f) {
   console.log('Conversations, carts, pending checkouts and orders stay with their owner.')
 }
 
+// Every key rests for two minutes afterwards, so no scenario that needs a reply can follow this one.
+async function verifyUsedUpKeys() {
+  for (const key of keys) fake.keyFailures.set(key, { status: 429, retryAfter: 120 })
+  const limited = await say(await customer(), 'hello')
+  assert.equal(limited.error.code, 'model_rate_limited')
+  assert.match(limited.error.message, /Retry in about 2 minutes/)
+  assert.equal((await say(await customer(), 'hello')).error.code, 'model_rate_limited')
+  fake.keyFailures.clear()
+  console.log('When every key is used up, Genie says how long to wait.')
+}
+
+async function verifySpareModel() {
+  const token = await customer()
+  const [, two, three] = keys
+  for (const key of [two, three]) fake.keyFailures.set(`${key} ${mainModel}`, { status: 429, retryAfter: 2 })
+  const spare = await say(token, 'hello', [ok])
+  assert.equal(spare.text, 'Done.')
+  assert.deepEqual(spare.requests.map(({ key, model }) => [key, model]), [[three, mainModel], [two, mainModel], [two, spareModel]])
+  assert.deepEqual((await say(token, 'hello', [ok])).requests.map(({ model }) => model), [spareModel])
+
+  fake.keyFailures.clear()
+  for (const key of [two, three]) fake.keyFailures.set(key, { status: 429, retryAfter: 1 })
+  await delay(2000)
+  setTimeout(() => fake.keyFailures.clear(), 500)
+  assert.equal((await say(token, 'hello', [ok])).text, 'Done.')
+  console.log('The spare model answers while the main one is used up, and a short wait is hidden from the customer.')
+}
+
 async function verifyFailures(f) {
   const token = await customer()
   const [one, two, three] = keys
@@ -372,10 +422,10 @@ async function verifyFailures(f) {
   assert.equal(rotated.text, 'Done.')
   assert.deepEqual((await say(token, 'hello', [ok])).requests.map(({ key }) => key), [three])
 
-  fake.keyFailures.set(two, { status: 429, retryAfter: 1, once: true })
-  fake.keyFailures.set(three, { status: 429, retryAfter: 1, once: true })
+  // Key one was rejected, so it now rests for both models.
+  fake.keyFailures.clear()
   await delay(1100)
-  assert.equal((await say(token, 'hello', [ok])).text, 'Done.')
+  await verifySpareModel()
 
   for (const key of [two, three]) fake.keyFailures.set(key, { status: 500 })
   const id = randomUUID()
@@ -483,6 +533,7 @@ async function verifyWithModel(fixture) {
   await verifyIsolation(f)
   await verifyFailures(f)
   await verifyMessageLimit()
+  await verifyUsedUpKeys()
   assert.doesNotMatch(fixture.log(), /Set at least 3/)
   await verifySecrets(fixture.log())
 }
@@ -519,6 +570,7 @@ async function verifyWithoutKey({ base }) {
 
 try {
   verifyConsentWords()
+  verifyHindiCounts()
   verifyMinimumKeys()
   verifyLimiter()
   await Promise.all([

@@ -104,8 +104,9 @@ class TurnRunner {
 
   private describeFailure(error: unknown) {
     if (error instanceof ModelUnavailableError) {
+      const minutes = Math.max(1, Math.ceil(error.retrySeconds / 60))
       return error.rateLimited
-        ? { code: 'model_rate_limited', message: 'Genie is getting too many requests. Wait a minute and retry.' }
+        ? { code: 'model_rate_limited', message: `Genie has reached its message limit for now. Retry in about ${minutes} minute${minutes === 1 ? '' : 's'}. You can still add dishes from any menu.` }
         : { code: 'model_unavailable', message: 'Genie cannot reach its language model right now. Retry in a moment.' }
     }
     if (this.signal.aborted) return { code: 'turn_timeout', message: 'That took too long. Retry to continue where it stopped.' }
@@ -209,7 +210,7 @@ class TurnRunner {
   private async applyResult(name: string, args: Record<string, unknown>, data: Record<string, unknown>): Promise<string> {
     const { emit } = this.input
     switch (name) {
-      case 'search_restaurants': return summarizeSearch(data, args, this.profile)
+      case 'search_restaurants': return summarizeSearch(this.input.userId, data, args, this.profile)
       case 'get_menu': return summarizeMenu(data, args, this.profile)
       case 'add_to_cart':
       case 'update_cart':
