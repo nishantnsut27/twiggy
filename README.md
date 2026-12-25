@@ -45,11 +45,11 @@ Dishes that Genie finds appear as a list under its reply, with an **Add** button
 
 The brass tiffin beside the chat is a Three.js scene that follows the cart: one tier for each dish up to four, an open lid while the order is open, and a closed lid once it is placed. It loads after the page, stops drawing when nothing changes, and shows without animation when reduced motion is on. Browsers without a GPU get a still picture.
 
-Genie needs at least one Groq API key. Without one, the rest of the app works and chat returns HTTP 503.
+Set at least three Groq API keys so Genie can switch when one fails. With fewer, chat still works and the server logs a warning at startup. With none, the rest of the app works and chat returns HTTP 503.
 
 | Variable | Purpose |
 |---|---|
-| `GROQ_API_KEYS` | One or more [Groq API keys](https://console.groq.com/keys), separated by commas. Server only. |
+| `GROQ_API_KEY_1`, `GROQ_API_KEY_2`, `GROQ_API_KEY_3` | Three different [Groq API keys](https://console.groq.com/keys). Add `GROQ_API_KEY_4` and so on for more. Server only. |
 | `GROQ_MODEL` | Optional. Defaults to `openai/gpt-oss-120b`. `openai/gpt-oss-20b` accepts the same settings. |
 | `GROQ_BASE_URL` | Optional. The automated checks use it to point at a fake model. |
 

@@ -24,6 +24,7 @@ type GroqUsage = {
 const attemptTimeout = 30_000
 const longestWait = 25_000
 const rejectedKeyPause = 10 * 60_000
+const minimumKeys = 3
 
 class GroqError extends Error {
   constructor(readonly status: number, readonly retryAfter = 0) {
@@ -32,8 +33,13 @@ class GroqError extends Error {
 }
 
 export function groqConfig(env: NodeJS.ProcessEnv): Config | undefined {
-  const keys = [...new Set((env.GROQ_API_KEYS ?? '').split(',').map((key) => key.trim()).filter(Boolean))]
+  const names = Object.keys(env).filter((name) => /^GROQ_API_KEY_\d+$/.test(name))
+    .sort((a, b) => Number(a.slice(13)) - Number(b.slice(13)))
+  const keys = [...new Set(names.map((name) => env[name]?.trim() ?? '').filter(Boolean))]
   if (!keys.length) return undefined
+  if (keys.length < minimumKeys) {
+    console.warn(`Found ${keys.length} different Groq API key(s). Set at least ${minimumKeys} (GROQ_API_KEY_1 to GROQ_API_KEY_${minimumKeys}) so Genie can switch when one fails.`)
+  }
   return {
     keys,
     baseUrl: env.GROQ_BASE_URL || 'https://api.groq.com/openai/v1',

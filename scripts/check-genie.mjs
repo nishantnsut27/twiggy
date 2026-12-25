@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readConsent } from '../backend/genie/consent.ts'
+import { groqConfig } from '../backend/genie/groq.ts'
 import { withCommerceTestServer } from './commerce-test-server.mjs'
 import { startFakeGroq } from './fake-groq.mjs'
 
 const keys = ['test-key-one', 'test-key-two', 'test-key-three']
+const keyEnv = (values) => Object.fromEntries(values.map((key, index) => [`GROQ_API_KEY_${index + 1}`, key]))
 const fake = await startFakeGroq()
 const tokens = []
 let base
@@ -422,7 +424,24 @@ async function verifyWithModel(fixture) {
   await verifyHostileText(f)
   await verifyIsolation(f)
   await verifyFailures(f)
+  assert.doesNotMatch(fixture.log(), /Set at least 3/)
   await verifySecrets(fixture.log())
+}
+
+function verifyMinimumKeys() {
+  const warnings = []
+  const warn = console.warn
+  console.warn = (message) => warnings.push(message)
+  try {
+    assert.equal(groqConfig({ GROQ_API_KEY_1: '', GROQ_API_KEY_2: ' ' }), undefined)
+    assert.deepEqual(groqConfig({ GROQ_API_KEY_10: 'd', GROQ_API_KEY_2: 'b ', GROQ_API_KEY_1: 'a', GROQ_API_KEY_3: 'c' }).keys, ['a', 'b', 'c', 'd'])
+    assert.equal(warnings.length, 0)
+    assert.deepEqual(groqConfig({ GROQ_API_KEY_1: 'a', GROQ_API_KEY_2: 'b', GROQ_API_KEY_3: 'a' }).keys, ['a', 'b'])
+    assert.equal(warnings.length, 1)
+  } finally {
+    console.warn = warn
+  }
+  console.log('Three different keys are expected, and fewer give a warning.')
 }
 
 async function verifyWithoutKey({ base }) {
@@ -441,9 +460,10 @@ async function verifyWithoutKey({ base }) {
 
 try {
   verifyConsentWords()
+  verifyMinimumKeys()
   await Promise.all([
-    withCommerceTestServer(verifyWithModel, { GROQ_API_KEYS: keys.join(','), GROQ_BASE_URL: fake.url }),
-    withCommerceTestServer(verifyWithoutKey, { GROQ_API_KEYS: '' }),
+    withCommerceTestServer(verifyWithModel, { ...keyEnv(keys), GROQ_BASE_URL: fake.url }),
+    withCommerceTestServer(verifyWithoutKey, keyEnv(['', '', ''])),
   ])
 } finally {
   fake.close()
