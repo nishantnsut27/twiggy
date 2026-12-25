@@ -1,0 +1,30 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+# Seed and migrate the database from your own computer first. The server never does it at startup.
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    # The build needs vite and typescript, which are dev dependencies.
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 26.15.1
+      - key: NODE_ENV
+        value: production
+      # Proxies between a visitor and the server. The "Limit reached" log line shows the number the host really uses.
+      - key: TRUST_PROXY_HOPS
+        value: "3"
+      # Entered in the Render dashboard.
+      - key: DATABASE_URL
+        sync: false
+      - key: GROQ_API_KEY_1
+        sync: false
+      - key: GROQ_API_KEY_2
+        sync: false
+      - key: GROQ_API_KEY_3
+        sync: false
