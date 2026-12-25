@@ -11,7 +11,7 @@ type FoundDish = Omit<MenuDish, 'restaurant_id'> & { eta_minutes?: number; resta
 type FoundRestaurant = { id: string; name: string; is_open: boolean; dishes: FoundDish[] }
 
 // Catalogue strings are untrusted. One short line each keeps them from imitating the layout around them.
-export function clean(value: string) {
+function clean(value: string) {
   return value.replace(/[\s\p{C}]+/gu, ' ').trim().slice(0, 80)
 }
 

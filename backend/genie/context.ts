@@ -8,7 +8,7 @@ import { summarizeCart } from './results'
 const recentTurns = 8
 const oldResultLines = 4
 
-export const systemPrompt = `You are Genie, the ordering assistant inside Twiggy, an Indian food delivery app. Help one signed-in customer find dishes, edit their cart and check out. Reply in the customer's language, including Hinglish, in one to three short plain-text sentences without tables or markdown.
+const systemPrompt = `You are Genie, the ordering assistant inside Twiggy, an Indian food delivery app. Help one signed-in customer find dishes, edit their cart and check out. Reply in the customer's language, including Hinglish, in one to three short plain-text sentences without tables or markdown.
 
 Ask or act
 - Ask exactly one short question, and call no tool that changes anything, when: there is nothing to search on ("something nice"); a reference has no target ("make it two" with an empty cart); or several cart lines fit equally well.
@@ -52,7 +52,7 @@ function shorten(result: string) {
   return lines.length > oldResultLines ? [...lines.slice(0, oldResultLines), '(older result shortened)'].join('\n') : result
 }
 
-export function turnMessages(turn: Turn, current: boolean): ModelMessage[] {
+function turnMessages(turn: Turn, current: boolean): ModelMessage[] {
   const messages: ModelMessage[] = [{ role: 'user', text: turn.message }]
   for (const step of turn.steps) {
     if (step.type === 'text') messages.push({ role: 'assistant', text: step.text, toolCalls: [] })

@@ -87,7 +87,7 @@ export function validateCart(lines: CartLine[], profile: Profile, requireOpen = 
   }
 }
 
-export async function advanceCartVersion(client: PoolClient, userId: string) {
+async function advanceCartVersion(client: PoolClient, userId: string) {
   await client.query('UPDATE profiles SET cart_version = cart_version + 1 WHERE user_id = $1', [userId])
 }
 

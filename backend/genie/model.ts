@@ -7,7 +7,7 @@ export type ModelMessage =
 
 export type ToolDefinition = { name: string; description: string; parameters: Record<string, unknown> }
 
-export type Usage = { prompt_tokens: number; completion_tokens: number; cached_tokens: number }
+type Usage = { prompt_tokens: number; completion_tokens: number; cached_tokens: number }
 
 export type ModelReply = { text: string; toolCalls: ToolCall[]; usage: Usage }
 

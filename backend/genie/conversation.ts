@@ -28,7 +28,7 @@ export type PendingCheckout = CheckoutStep & { confirmation_id: string; challeng
 export type TurnStatus = 'running' | 'completed' | 'stopped' | 'failed'
 export type Turn = { id: string; message: string; status: TurnStatus; steps: Step[] }
 
-export const leaseSeconds = 120
+const leaseSeconds = 120
 const visibleTurns = 100
 
 async function lockConversation(client: PoolClient, userId: string) {

@@ -20,7 +20,7 @@ const maxModelCalls = 8
 const maxToolCalls = 12
 const turnTimeout = 90_000
 
-export type Emit = (event: string, data: unknown) => void
+type Emit = (event: string, data: unknown) => void
 export type Confirmation = { id: string; stage: 'first' | 'second' }
 
 const restrictProfile: ToolDefinition = {

@@ -83,7 +83,7 @@ type SearchRestaurant = {
   dishes: (SearchDish & { eta_minutes: number })[]
 }
 
-export function travelMinutes(customer: Location, restaurant: Location): number {
+function travelMinutes(customer: Location, restaurant: Location): number {
   const radians = (degrees: number) => degrees * (Math.PI / 180)
   const latDelta = radians(restaurant.lat - customer.lat)
   const lngDelta = radians(restaurant.lng - customer.lng)
