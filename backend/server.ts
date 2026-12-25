@@ -8,6 +8,8 @@ import { ApiError } from './http'
 import { mcp } from './mcp/transport'
 
 const app = express()
+// Without a proxy, forwarded addresses are ignored, so nobody can pick their own.
+app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS || 0))
 const longestDrain = 8_000
 let openRequests = 0
 let stopping = false

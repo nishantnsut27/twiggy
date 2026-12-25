@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readConsent } from '../backend/genie/consent.ts'
 import { groqConfig } from '../backend/genie/groq.ts'
+import { createLimiter } from '../backend/limits.ts'
 import { withCommerceTestServer } from './commerce-test-server.mjs'
 import { startFakeGroq } from './fake-groq.mjs'
 
@@ -191,9 +192,15 @@ async function verifySearchSummaries(f) {
   console.log('Search results stay short, hide closed restaurants and explain empty matches.')
 }
 
-async function verifyConsent(f) {
+// Real customers may send ten messages a minute, so long scenarios use a new customer for each part.
+async function customerWith(dish) {
   const token = await customer()
-  await fill(token, f.dish)
+  await fill(token, dish)
+  return token
+}
+
+async function verifyConsent(f) {
+  let token = await customerWith(f.dish)
   const start = await orderCount()
   const unplaced = async () => assert.equal(await orderCount(), start)
 
@@ -207,6 +214,7 @@ async function verifyConsent(f) {
   await say(token, 'yes', [{ text: 'Shall I check out?' }])
   await unplaced()
 
+  token = await customerWith(f.dish)
   await previewCart(token)
   await say(token, 'what is the weather?', [ok])
   await say(token, 'yes', [ok])
@@ -217,6 +225,7 @@ async function verifyConsent(f) {
   await say(token, 'yes', [ok])
   await unplaced()
 
+  token = await customerWith(f.dish)
   const old = await previewCart(token)
   await db.query("UPDATE checkout_previews SET expires_at = clock_timestamp() - interval '1 second' WHERE id = $1", [old.checkout.confirmation_id])
   assert.match((await say(token, 'yes')).text, /expired/)
@@ -233,6 +242,7 @@ async function verifyConsent(f) {
   await db.query('UPDATE restaurants SET is_open = true WHERE id = $1', [f.dish.restaurant_id])
   await unplaced()
 
+  token = await customerWith(f.dish)
   const replaced = await previewCart(token)
   const current = await previewCart(token)
   assert.match((await say(token, 'Yes', [], yes(replaced))).text, /no longer active/)
@@ -270,8 +280,7 @@ async function verifyHighTotals(f) {
   assert.equal((await say(exact, 'yes')).orders.length, 1)
 
   await setPrice(f.dish, 2001)
-  const token = await customer()
-  await fill(token, f.dish)
+  let token = await customerWith(f.dish)
   const first = await previewCart(token)
   const second = await say(token, 'Yes', [], yes(first))
   assert.equal(second.orders.length, 0)
@@ -289,6 +298,7 @@ async function verifyHighTotals(f) {
   await say(token, 'yes', [ok])
   assert.equal(await orderCount(), start + 1)
 
+  token = await customerWith(f.dish)
   await previewCart(token)
   const asked = await say(token, 'yes')
   assert.equal((await say(token, 'Yes', [], yes(asked))).orders[0].total, 2001)
@@ -387,6 +397,40 @@ async function verifyFailures(f) {
   console.log('Key rotation, rate-limit waits, failures, safe retries, one turn at a time and stopping passed.')
 }
 
+async function verifyMessageLimit() {
+  const token = await customer()
+  for (let sent = 0; sent < 10; sent++) await say(token, 'hello', [ok])
+  const blocked = await post(token, 'hello')
+  assert.equal(blocked.status, 429)
+  assert(Number(blocked.headers.get('retry-after')) <= 60)
+  const { code, error } = await blocked.json()
+  assert.equal(code, 'too_many_requests')
+  assert.match(error, /Try again in \d+ seconds?\./)
+  assert.equal((await conversation(token)).turns.length, 10)
+  await say(await customer(), 'hello', [ok])
+  console.log('An eleventh message in a minute is refused without touching the conversation or other customers.')
+}
+
+function verifyLimiter() {
+  let time = 0
+  const limiter = createLimiter(2, 90_000, 'Too many.', () => time)
+  const blocked = (key, seconds, message) => assert.throws(() => limiter.take(key), { status: 429, retryAfter: seconds, message })
+  limiter.take('a')
+  time = 30_000
+  limiter.take('a')
+  blocked('a', 60, 'Too many. Try again in 1 minute.')
+  limiter.take('b')
+  time = 89_000
+  blocked('a', 1, 'Too many. Try again in 1 second.')
+  time = 90_000
+  limiter.take('a')
+  limiter.take('a')
+  blocked('a', 90, 'Too many. Try again in 2 minutes.')
+  limiter.clear('a')
+  limiter.take('a')
+  console.log('Limits count each key separately and reset on time.')
+}
+
 async function verifySecrets(log) {
   const { rows } = await db.query('SELECT id, mcp_approval_challenge AS challenge FROM checkout_previews')
   assert(rows.length > 5)
@@ -424,6 +468,7 @@ async function verifyWithModel(fixture) {
   await verifyHostileText(f)
   await verifyIsolation(f)
   await verifyFailures(f)
+  await verifyMessageLimit()
   assert.doesNotMatch(fixture.log(), /Set at least 3/)
   await verifySecrets(fixture.log())
 }
@@ -461,6 +506,7 @@ async function verifyWithoutKey({ base }) {
 try {
   verifyConsentWords()
   verifyMinimumKeys()
+  verifyLimiter()
   await Promise.all([
     withCommerceTestServer(verifyWithModel, { ...keyEnv(keys), GROQ_BASE_URL: fake.url }),
     withCommerceTestServer(verifyWithoutKey, keyEnv(['', '', ''])),

@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { requireUser } from '../auth'
 import { ApiError, badInput, record, uuid } from '../http'
+import { customerMessages, networkMessages } from '../limits'
 import { runTurn, type Confirmation } from './agent'
 import { readConversation, resetConversation, startTurn } from './conversation'
 import { createGroqModel, groqConfig } from './groq'
@@ -40,6 +41,8 @@ genieRoutes.post('/genie/messages', requireUser, async (req, res) => {
   const { message, id, confirmation } = parseMessage(req.body)
   if (!model) throw new ApiError(503, 'genie_unavailable', 'Genie chat is not configured on this server.')
   const { userId } = res.locals
+  customerMessages.take(userId)
+  networkMessages.take(req.ip!)
   const disconnected = new AbortController()
   res.once('close', () => { if (!res.writableFinished) disconnected.abort() })
   const started = await startTurn(userId, id, message)

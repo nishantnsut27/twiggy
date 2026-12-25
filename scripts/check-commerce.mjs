@@ -411,6 +411,44 @@ async function verifyLostConnections(token) {
   console.log('The server survived dropped idle connections and one lost inside a transaction.')
 }
 
+// The test server trusts one proxy, so the last forwarded address is the visitor.
+async function verifyLimits() {
+  const from = async (address, path, body) => {
+    const response = await fetch(base + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': address }, body: JSON.stringify(body),
+    })
+    return { status: response.status, wait: Number(response.headers.get('retry-after')), ...await response.json() }
+  }
+  const statuses = (results) => results.map(({ status }) => status).sort()
+  const times = (count, run) => Promise.all(Array.from({ length: count }, (_, index) => run(index)))
+  const email = 'limited@example.test'
+  const signup = (address, index) => from(address, '/api/auth/signup', { email: `${index}${email}`, password, profile: vegProfile })
+  const login = (address, name, secret = 'wrong') => from(address, '/api/auth/login', { email: name, password: secret })
+
+  assert.deepEqual(statuses(await times(11, (index) => signup('10.0.0.1', index))), [...Array(10).fill(201), 429])
+  assert.equal((await signup('10.0.0.2', 'other')).status, 201)
+
+  const other = 'other' + email
+  // A different first address is what a visitor can forge. It must not give them a new allowance.
+  const guesses = await times(12, (index) => login(`192.0.2.${index}, 10.0.0.1`, other))
+  assert.deepEqual(statuses(guesses), [...Array(10).fill(401), 429, 429])
+  const blocked = await login('10.0.0.1', other, password)
+  assert.equal(blocked.status, 429)
+  assert.equal(blocked.code, 'too_many_requests')
+  assert(blocked.wait > 800 && blocked.wait <= 900)
+  assert.match(blocked.error, /^Too many failed logins\. Try again in 15 minutes\.$/)
+  assert.equal((await login('10.0.0.2', other, password)).status, 200)
+  for (let round = 0; round < 2; round++) {
+    await times(9, () => login('10.0.0.3', other))
+    assert.equal((await login('10.0.0.3', other, password)).status, 200)
+  }
+
+  const tokens = await times(61, () => from('10.0.0.1', '/api/eval/token', vegProfile))
+  assert.deepEqual(statuses(tokens), [...Array(60).fill(200), 429])
+  await evalUser()
+  console.log('Signups, failed logins and evaluation tokens are limited per visitor, and forged addresses do not help.')
+}
+
 async function verifyShutdown(token) {
   // Windows ends the process at once instead of delivering SIGTERM.
   if (process.platform === 'win32') return console.log('Clean shutdown was not checked on Windows.')
@@ -441,5 +479,6 @@ await withCommerceTestServer(async (fixture) => {
   await verifyConfirmations(first, second, f)
   await verifyOrderFlow(first, second, f)
   await verifyLostConnections(first)
+  await verifyLimits()
   await verifyShutdown(first)
-})
+}, { TRUST_PROXY_HOPS: '1' })

@@ -5,11 +5,11 @@ import { getProfile, updateProfile } from './profiles'
 export const accountRoutes = Router()
 
 accountRoutes.post('/auth/signup', async (req, res) => {
-  res.status(201).json(await signup(req.body))
+  res.status(201).json(await signup(req.body, req.ip!))
 })
 
 accountRoutes.post('/auth/login', async (req, res) => {
-  res.json(await login(req.body))
+  res.json(await login(req.body, req.ip!))
 })
 
 accountRoutes.get('/profile', requireUser, async (_req, res) => {

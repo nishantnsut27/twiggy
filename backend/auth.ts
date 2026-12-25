@@ -4,6 +4,7 @@ import type { RequestHandler } from 'express'
 import type { PoolClient } from 'pg'
 import { pool } from './db'
 import { ApiError, badInput, record } from './http'
+import { failedLogins, signups } from './limits'
 import { insertProfile, parseProfile, type Profile } from './profiles'
 import { transaction } from './transaction'
 
@@ -49,15 +50,16 @@ export async function createAccount(profile: Profile, login?: { email: string; p
   })
 }
 
-export async function signup(value: unknown) {
+export async function signup(value: unknown, ip: string) {
   const input = record(value, ['email', 'password', 'profile'])
   const email = parseEmail(input.email)
   const password = parsePassword(input.password, 15)
   const profile = parseProfile(input.profile)
+  signups.take(ip)
   return createAccount(profile, { email, passwordHash: await hash(password, passwordOptions) })
 }
 
-export async function login(value: unknown) {
+export async function login(value: unknown, ip: string) {
   const input = record(value, ['email', 'password'])
   const email = parseEmail(input.email)
   const password = parsePassword(input.password, 1)
@@ -65,9 +67,13 @@ export async function login(value: unknown) {
     'SELECT id, password_hash FROM accounts WHERE email = $1',
     [email],
   )
+  // Counted before the slow password check, so parallel guesses cannot slip past the limit.
+  const attempt = `${ip} ${email}`
+  failedLogins.take(attempt)
   const passwordHash = user?.password_hash ?? await (dummyHash ??= hash(randomBytes(32), passwordOptions))
   const valid = await verify(passwordHash, password)
   if (!user || !valid) throw new ApiError(401, 'invalid_credentials', 'Email or password is incorrect.')
+  failedLogins.clear(attempt)
   return transaction((client) => issueToken(client, user.id))
 }
 
