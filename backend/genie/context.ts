@@ -4,6 +4,7 @@ import type { Profile } from '../profiles'
 import type { Turn } from './conversation'
 import type { ModelMessage } from './model'
 import { hindiCounts } from './numbers'
+import { excludedWish, givesDietOrAllergy } from './request'
 import { summarizeCart } from './results'
 
 const recentTurns = 8
@@ -41,8 +42,25 @@ async function openCuisines(city: string) {
   return rows.map(({ cuisine }) => cuisine).join(', ')
 }
 
+// A cuisine the customer names that nobody in their city is serving now. Without this, the model has called pani puri a dessert.
+// "Healthy" is left out because people use it as a wish and not as a cuisine.
+async function missingCuisine(city: string, message: string) {
+  const { rows } = await pool.query<{ cuisine: string }>(
+    `SELECT DISTINCT cuisine FROM restaurants
+     WHERE cuisine <> 'Healthy' AND cuisine NOT IN (SELECT cuisine FROM restaurants WHERE city = $1 AND is_open)
+       AND NOT EXISTS (
+         SELECT 1 FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id
+         WHERE r.city = $1 AND r.is_open AND d.name ILIKE '%' || rtrim(restaurants.cuisine, 's') || '%')`,
+    [city],
+  )
+  const said = message.toLowerCase()
+  return rows.find(({ cuisine }) => said.includes(cuisine.toLowerCase().replace(/s$/, '')))?.cuisine
+}
+
 async function describeState(profile: Profile, cart: Cart, lastOrderId: string | null, checkoutCleared: boolean, message: string) {
   const numbers = hindiCounts(message)
+  const excluded = excludedWish(message, profile)
+  const missing = await missingCuisine(profile.city, message)
   return [
     'Current state, as data:',
     `City ${profile.city}; diet ${profile.diet}; allergies ${profile.allergens.join(', ') || 'none'}; ` +
@@ -52,6 +70,10 @@ async function describeState(profile: Profile, cart: Cart, lastOrderId: string |
     `Latest order ID: ${lastOrderId ?? 'none'}.`,
     ...(checkoutCleared ? ['The last checkout preview was not approved and is no longer active. Nothing was ordered from it.'] : []),
     ...(numbers ? [`The next message counts dishes in Hindi: ${numbers}. Use that as the quantity. It is not an English word.`] : []),
+    ...(missing ? [`The next message asks for ${missing}. No open restaurant in ${profile.city} serves that cuisine. Say that first, and do not call another dish by that name.`] : []),
+    ...(excluded
+      ? [`The next message asks for ${excluded}, which the customer's saved allergies exclude. Tell them it cannot be added because of the allergy, and ask before adding anything else.`]
+      : givesDietOrAllergy(message) ? ['The next message names a diet or an allergy. That is enough to search on, so search before you reply.'] : []),
   ].join('\n')
 }
 

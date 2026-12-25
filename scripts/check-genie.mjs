@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { readConsent } from '../backend/genie/consent.ts'
 import { dropGeneralQuery } from '../backend/genie/guards.ts'
 import { hindiCounts } from '../backend/genie/numbers.ts'
+import { excludedWish, givesDietOrAllergy } from '../backend/genie/request.ts'
 import { groqConfig } from '../backend/genie/groq.ts'
 import { createLimiter } from '../backend/limits.ts'
 import { withCommerceTestServer } from './commerce-test-server.mjs'
@@ -110,6 +111,17 @@ function verifyGeneralQueries() {
   console.log('General words such as "lunch" are not searched as dish names.')
 }
 
+function verifyRequests() {
+  const profile = { allergens: ['egg', 'peanut', 'tree_nut'] }
+  for (const [message, expected] of [
+    ['egg fried rice please', 'egg'], ['Peanut chikki', 'peanut'], ['no peanuts, something spicy', undefined], ['eggless cake', undefined],
+    ['egg free dessert', undefined], ['I am allergic to egg', undefined], ['prawn curry', undefined], ['paneer without egg', undefined],
+  ]) assert.equal(excludedWish(message, profile), expected, message)
+  for (const message of ['jain food, gluten free', 'a veg dinner', 'I am allergic to soy']) assert.equal(givesDietOrAllergy(message), true, message)
+  for (const message of ['something nice', 'make it two', 'egg fried rice']) assert.equal(givesDietOrAllergy(message), false, message)
+  console.log('Requests for an excluded ingredient, and requests that only name a diet, are recognised.')
+}
+
 async function verifyEdits(f) {
   const token = await customer({ allergens: ['peanut'] })
   const added = await say(token, 'one of those please', [find(f.dish), call('add_to_cart', { dish_id: f.dish.id, quantity: 1 }), ok])
@@ -172,6 +184,38 @@ async function verifyGuardrails(f) {
   console.log('Forced orders, allergens, caps, invented dishes, bad arguments and runaway loops blocked.')
 }
 
+async function verifyNoSilentSubstitute(f) {
+  const token = await customer({ allergens: ['peanut'] })
+  const add = call('add_to_cart', { dish_id: f.dish.id, quantity: 1 })
+  const refused = await say(token, 'peanut chaat please', [find(f.dish), add, { text: 'Peanuts are excluded by your allergy.' }])
+  assert.match(refused.tools[1].result, /^ask_first/)
+  assert(refused.requests[0].messages.some(({ role, content }) => role === 'system' && content.includes('asks for peanut')))
+  assert.equal((await say(token, 'yes, add that one instead', [add, ok])).carts[0].items[0].dish_id, f.dish.id)
+  console.log('A dish is not swapped in silently when the customer asks for something their allergy excludes.')
+}
+
+async function verifyStatedCap(f) {
+  await setPrice(f.dish, 200)
+  const search = (max_price) => call('search_restaurants', { query: f.dish.name, max_price })
+  const add = call('add_to_cart', { dish_id: f.dish.id, quantity: 1 })
+  const two = call('update_cart', { items: [{ dish_id: f.dish.id, quantity: 2 }] })
+  const token = await customer()
+  await say(token, 'something under 300', [search(300), ok])
+  assert.equal((await say(token, 'the first one', [add, ok])).carts[0].order_budget, 300)
+  assert.match((await say(token, 'make it two', [two, ok])).tools[0].result, /^order_budget_exceeded/)
+  const lifted = await say(token, 'forget the limit, make it two', [call('update_cart', { items: [{ dish_id: f.dish.id, quantity: 2 }], order_budget: null }), ok])
+  assert.deepEqual([lifted.carts[0].order_budget, lifted.carts[0].total], [undefined, 400])
+  assert.equal((await say(token, 'one more', [add, ok])).carts[0].order_budget, undefined)
+  // A price for each dish, and a limit that only the model chose, are not caps on the order.
+  for (const message of ['dishes under 300 each', 'something cheap']) {
+    const added = await say(await customer(), message, [search(300), add, call('update_cart', { items: [{ dish_id: f.dish.id, quantity: 2 }], order_budget: null }), ok])
+    assert.equal(added.carts.at(-1).order_budget, undefined, message)
+    assert.equal('order_budget' in added.tools[2].args, false)
+  }
+  await setPrice(f.dish, f.dish.price)
+  console.log('A limit such as "under 300" caps the order even when the model forgets to send it.')
+}
+
 async function verifyProfileBudget(f) {
   const token = await customer({ budget: 300 })
   await setPrice(f.dish, 200)
@@ -223,7 +267,7 @@ async function verifySearchSummaries(f) {
 
   const guest = await customer({ city: 'Hyderabad' })
   const paneer = await say(guest, 'paneer for two', [call('search_restaurants', { query: 'paneer', cuisine: 'North Indian' }), ok])
-  assert.match(paneer.tools[0].result, /Other cuisines have dishes that meet every other filter:\nD\d{4} .*Paneer/)
+  assert.match(paneer.tools[0].result, /no [^\n]+ dish fits\. These from other cuisines meet every other filter:\nD\d{4} .*Paneer/)
   const quick = await say(guest, 'right now', [call('search_restaurants', { max_eta: 5 }), ok])
   const minutes = [...quick.tools[0].result.matchAll(/ \| (\d+) min \| /g)].map(([, value]) => Number(value))
   assert.match(quick.tools[0].result, /Nothing arrives within 5 minutes/)
@@ -231,6 +275,9 @@ async function verifySearchSummaries(f) {
   assert.equal(minutes.length, 5)
   const chinese = await say(guest, 'chinese food', [call('search_restaurants', { cuisine: 'Chinese' }), ok])
   assert.equal(chinese.tools[0].result, 'No matches. Nothing in Hyderabad has that name or cuisine.')
+  const stated = async (message) => (await say(guest, message, [ok])).requests[0].messages.at(-2).content
+  assert.match(await stated('a dessert under 150'), /asks for Desserts\. No open restaurant in Hyderabad serves that cuisine/)
+  for (const message of ['a biryani please', 'something healthy']) assert.doesNotMatch(await stated(message), /serves that cuisine/, message)
   console.log('Search results stay short, hide closed restaurants and explain empty matches.')
 }
 
@@ -531,6 +578,8 @@ async function verifyWithModel(fixture) {
   }
   await verifyEdits(f)
   await verifyGuardrails(f)
+  await verifyNoSilentSubstitute(f)
+  await verifyStatedCap(f)
   await verifyProfileBudget(f)
   await verifyRestrictions(f)
   await verifySearchSummaries(f)
@@ -579,6 +628,7 @@ try {
   verifyConsentWords()
   verifyHindiCounts()
   verifyGeneralQueries()
+  verifyRequests()
   verifyMinimumKeys()
   verifyLimiter()
   await Promise.all([

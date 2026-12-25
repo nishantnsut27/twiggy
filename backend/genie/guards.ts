@@ -1,6 +1,7 @@
 import type { Cart } from '../cart'
 import type { Profile } from '../profiles'
-import type { ToolStep } from './conversation'
+import type { ToolStep, Turn } from './conversation'
+import { excludedWish } from './request'
 
 type Args = Record<string, unknown>
 type Problem = { code: string; message: string }
@@ -25,6 +26,27 @@ function statedAmounts(message: string) {
 
 function asksToClearCap(message: string) {
   return /\b(no|remove|clear|drop|without|any|ignore|forget|hata\w*)\b/i.test(message) && /\b(budget|limit|cap|price)\b/i.test(message)
+}
+
+// The limit in "something under 300", taken from the latest search when the customer said that number, unless it was lifted or already used for an order.
+function statedCap(turns: Turn[]) {
+  for (const { message, steps } of [...turns].reverse()) {
+    if (asksToClearCap(message) || steps.some(({ type }) => type === 'order')) return undefined
+    const search = [...steps].reverse().find((step) => step.type === 'tool' && step.name === 'search_restaurants')
+    if (search?.type !== 'tool') continue
+    const limit = Number(search.args.max_price)
+    return limit > 0 && statedAmounts(message).includes(limit) && !/\b(each|per|apiece)\b/i.test(message) ? limit : undefined
+  }
+  return undefined
+}
+
+// The model often forgets to send the cap it searched with, and sometimes clears one that was never set.
+export function settleCap(name: string, args: Args, cart: Cart, turns: Turn[]): Args {
+  if ((name !== 'add_to_cart' && name !== 'update_cart') || cart.order_budget !== undefined) return args
+  const { order_budget: sent, ...rest } = args
+  if (sent !== undefined && sent !== null) return args
+  const cap = addedDishes(name, args).length ? statedCap(turns) : undefined
+  return cap === undefined ? rest : { ...rest, order_budget: cap }
 }
 
 function budgetProblem(args: Args, message: string, cart: Cart, profile: Profile): Problem | undefined {
@@ -65,6 +87,10 @@ export function toolProblem(input: {
   if (name === 'add_to_cart' && interrupted.some((step) =>
     step.name === name && step.status === 'done' && step.args.dish_id === args.dish_id)) {
     return { code: 'already_added', message: 'This dish was already added for this message. Use update_cart if the quantity is wrong.' }
+  }
+  const excluded = addedDishes(name, args).length ? excludedWish(message, profile) : undefined
+  if (excluded) {
+    return { code: 'ask_first', message: `The customer asked for ${excluded}, which their allergies exclude. Say so and ask before you add something else.` }
   }
   const unseen = addedDishes(name, args).find((id) => typeof id === 'string' && !seen.includes(id))
   if (unseen) return { code: 'dish_not_seen', message: `${unseen} is not in any recent result. Search first and use an ID from the result.` }

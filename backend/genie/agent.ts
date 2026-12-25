@@ -11,7 +11,7 @@ import { buildMessages } from './context'
 import {
   finishTurn, publicCheckout, saveSteps, type PendingCheckout, type StartedTurn, type ToolStep, type TurnStatus,
 } from './conversation'
-import { dropGeneralQuery, toolProblem } from './guards'
+import { dropGeneralQuery, settleCap, toolProblem } from './guards'
 import { ModelUnavailableError, type Model, type ToolCall, type ToolDefinition, type Usage } from './model'
 import { summarizeCart, summarizeMenu, summarizeOrder, summarizeSearch } from './results'
 import { connectTools, type ToolResult, type Tools } from './tools'
@@ -173,7 +173,8 @@ class TurnRunner {
 
   private async useTool(call: ToolCall, available: ToolDefinition[], seen: string) {
     const parsed = parseArguments(call)
-    const args = parsed && call.name === 'search_restaurants' ? dropGeneralQuery(parsed) : parsed
+    const { history, turn } = this.input.started
+    const args = parsed && (call.name === 'search_restaurants' ? dropGeneralQuery(parsed) : settleCap(call.name, parsed, this.cart, [...history, turn]))
     return this.traced(call.id, call.name, args ?? {}, async () => {
       if (!args) return { ok: false, code: 'invalid_arguments', message: 'Arguments must be a JSON object.' }
       if (!available.some(({ name }) => name === call.name)) {

@@ -1,76 +1,297 @@
 # Twiggy Genie architecture
 
-## Catalogue and commerce
+Three pieces share one set of rules: a commerce API, an MCP server on top of it, and Genie, a chat agent that uses the MCP server like any other assistant.
 
-The React catalogue uses the read-only restaurant and menu routes. The authenticated REST routes and Streamable HTTP MCP tools share the catalogue and commerce services in one Express process. Genie chat reaches the same tools through MCP.
+1. [The system](#the-system)
+2. [One order, step by step](#one-order-step-by-step)
+3. [Inside a Genie turn](#inside-a-genie-turn)
+4. [Guardrails](#guardrails)
+5. [Data model](#data-model)
+6. [Order lifecycle](#order-lifecycle)
+7. [Evaluation design](#evaluation-design)
+8. [Trade-offs and limits](#trade-offs-and-limits)
 
-~~~mermaid
+## The system
+
+```mermaid
 flowchart LR
-  Catalogue["React catalogue"] --> REST["Express REST API"]
-  Chat["React chat, cart and profile"] --> REST
-  Chat -->|"message, event stream"| Genie["Genie agent"]
-  Genie -->|"chat and tool schemas"| Groq["Groq model"]
-  Genie -->|"customer's bearer token"| MCP
-  Genie -->|"conversation, open checkout"| DB
-  Client["External MCP client"] --> MCP["Express /mcp"]
-  REST --> Services["Catalogue and commerce services"]
-  MCP --> Services
-  Services --> DB[("PostgreSQL")]
-~~~
+  subgraph clients["Clients"]
+    Web["React app<br/>catalogue, chat, cart"]
+    Assistant["Any MCP client<br/>Inspector, Claude, Cursor"]
+  end
+  subgraph vercel["Vercel"]
+    Static["Static files"]
+    Proxy["Rewrites<br/>/api and /mcp"]
+  end
+  subgraph render["Render: one Express process"]
+    REST["REST API<br/>/api"]
+    Genie["Genie agent<br/>/api/genie"]
+    MCP["MCP server<br/>/mcp"]
+    Rules["Commerce rules<br/>search, cart, checkout, orders"]
+  end
+  Groq["Groq<br/>language model"]
+  DB[("Neon<br/>PostgreSQL")]
 
-The Express MCP route authenticates each request before creating its SDK server and transport. Tool handlers close over the authenticated account ID, and the SDK connection closes with the HTTP response. The endpoint supports request-response POST without session state.
+  Web --> Static
+  Web --> Proxy
+  Assistant -->|"bearer token"| Proxy
+  Proxy --> REST
+  Proxy --> Genie
+  Proxy --> MCP
+  Genie <-->|"chat, tool calls"| Groq
+  Genie -->|"the customer's own token"| MCP
+  REST --> Rules
+  MCP --> Rules
+  Rules --> DB
+  Genie -->|"conversation"| DB
+```
 
-## Data model
+- **One origin.** Vercel serves the React app and forwards `/api` and `/mcp` to Render, so the browser and every assistant use one address and no CORS rules are needed.
+- **One set of rules.** The website, Genie and external assistants all end in the same commerce functions. A rule added there holds for all three.
+- **Genie has no private door.** It opens an MCP connection to this server with the customer's token. Whatever an external assistant cannot do, Genie cannot do either.
+- **Stateless MCP.** Each `/mcp` request is authenticated and gets its own SDK server, bound to that account. Nothing is kept between requests, so a restart loses no session.
 
-- Restaurants and dishes retain the supplied catalogue IDs. Repeatable commerce migrations create separate tables and reference the existing dishes.
-- Each account owns one profile, zero or more bearer credentials, a cart, previews, and orders. Credentials store digests of random bearer tokens and expire after 24 hours. Customer passwords use Argon2id through node-argon2.
-- A profile row carries the cart version. Cart changes, profile updates, checkout and preview approval take the same user-specific row lock. Catalogue price and availability reads during checkout take shared locks on the relevant dishes and restaurants.
-- A cart holds dishes from one restaurant. The assignment does not ask for this. An order has one status and one delivery, so two kitchens could not share it. The cart transaction enforces the rule for the site, Genie and external assistants. The site offers to start a new cart, and that change either replaces everything or nothing.
-- Previews store the owner, version, quoted items, total, expiry, and additional approval and consumption timestamps. An MCP high-total challenge lives on the preview row and inherits its owner, cart version and expiry. Repeated first calls return the same challenge. Approval after a separate yes, challenge and preview consumption, order creation, price and quantity snapshots, and cart clearing share one transaction. A unique confirmation constraint gives the database a second check against duplicate placement.
-- Order items store the name, restaurant ID and name, price, and quantity accepted at placement. Status derives from database time and is persisted when an order is tracked or cancelled. The simulator can resume after a restart without rebuilding a timer queue.
+| Folder | What it holds |
+|---|---|
+| `backend/` | REST routes, commerce rules, migrations, seed |
+| `backend/mcp/` | Tool definitions, input and output schemas, HTTP transport |
+| `backend/genie/` | Agent loop, model client, consent, guards, conversation storage |
+| `src/` | React app and the Three.js thali |
+| `evals/` | Sample intents, scorer, saved results |
+| `scripts/` | Automated checks for the dataset, commerce, MCP and Genie |
 
-## Genie
+## One order, step by step
 
-Genie is a loop written directly in `backend/genie/agent.ts`, without an agent framework. For each message it connects an MCP client to this server's own `/mcp` with the customer's bearer token, sends the conversation and tool schemas to the model, runs the tools the model asks for and repeats until the model replies. Every tool call passes the same authentication and commerce rules as an external assistant.
+The model suggests. Code decides whether an order is placed.
 
-`model.ts` defines the small interface the loop needs. `groq.ts` is the only file that knows the provider. It also holds the key rotation and the switch to a spare model.
+```mermaid
+sequenceDiagram
+  actor C as Customer
+  participant G as Genie
+  participant L as Model
+  participant M as MCP tools
+  participant D as PostgreSQL
 
-### Conversation data
+  C->>G: 10 paneer biryanis
+  G->>L: message, cart, profile, tool list without place_order
+  L-->>G: search_restaurants, add_to_cart
+  G->>M: run the tools
+  M->>D: check diet, allergens, cap, restaurant
+  M-->>G: updated cart
+  L-->>G: preview_order
+  G->>M: preview_order
+  M->>D: store items, total, cart version, 5 minute expiry
+  G-->>C: items, total and "Place this order?"
+  Note over G,L: The model's turn ends here
+  C->>G: yes
+  G->>M: place_order(confirmation_id)
+  alt total up to ₹2,000
+    M->>D: create the order, use up the confirmation
+    M-->>G: placed
+  else total above ₹2,000
+    M-->>G: additional_approval_required, challenge
+    G-->>C: asks a second time
+    C->>G: yes
+    G->>M: place_order(confirmation_id, challenge, approve)
+    M->>D: create the order, use up the confirmation
+    M-->>G: placed
+  end
+  G-->>C: order card, status updates
+```
 
-- `genie_conversations` has one row per customer with the open checkout, the latest order ID and a lease that allows one running turn. The lease expires after two minutes, so a crash cannot lock a customer out.
-- `genie_turns` stores each message with its ordered steps: text, tool calls, checkouts and orders. The same steps rebuild both the screen and the model's context. Token use, latency and tool-call counts are stored with the turn for the evaluation.
-- The browser sends only the new message. It cannot rewrite history or tool results.
-- Dish cards take the name, price, spice, rating and ETA from the stored search result. They appear only for dishes that Genie names with the restaurant, so a mistake in the reply cannot change a price on a card.
-- The 3D thali in `src/thali-scene.ts` is a separate bundle of about 145 kB compressed, loaded after the page. The canvas is hidden from screen readers. On the home page each katori also has a real button with its cuisine's name, and elsewhere the text next to the thali says the same thing. `src/thali-layout.ts` holds the positions that the scene, the still picture and the buttons share.
-- The model sees the last eight turns, with older tool results shortened, plus the current profile and cart. A search result becomes at most eight open dishes and a count of the rest. When a search finds nothing, the result adds dishes that miss only the cuisine or the time limit, because the model often guesses those. The model also read "teen idli" as thirteen, so `backend/genie/numbers.ts` works out Hindi numbers and states them. The delivery address is never sent.
-- A disconnect stops the model request but lets a running tool finish and be saved. A retry reuses the message ID, keeps finished tool calls and refuses to add the same dish again.
+### Why the confirmation ID lives in code
 
-### Why consent lives in code
+A model can be persuaded, or can misread a reply, and an order spends money. So the prompt has no part in the decision.
 
-A model can be persuaded or can simply misread a reply, and an order spends money. The prompt therefore has no part in the decision.
+- `place_order` is removed from the model's tool list, and rejected if the model calls it anyway.
+- When the model calls `preview_order` its turn ends. The server keeps the confirmation ID and shows a fixed question. The model never sees the ID.
+- Every new message clears the open confirmation first, so only the very next message can approve it. It must be on a short list of plain yes forms in `consent.ts`. "Ok", "yes?" and "yes, but make it two" are not on it.
+- The Yes button names the stage it belongs to, so a double click cannot give both approvals.
+- The database accepts each confirmation once, for five minutes, for one version of the cart. A unique constraint on `orders.confirmation_id` stops a duplicate even if two requests race.
 
-- `place_order` is removed from the tool list and rejected if the model calls it anyway.
-- When the model calls `preview_order`, its turn ends. The server stores the confirmation, and the app shows the quoted items with a fixed question.
-- Every new message clears the stored confirmation before anything else happens, so only the very next message can approve it. That message must be on a short list of plain yes forms in `consent.ts`. "Ok", "yes?" and "yes, but make it two" are not on it.
-- Above ₹2,000 the first yes produces a second fixed question, and only another message can answer it. The Yes button names the stage it belongs to, so a double click cannot approve both.
-- The database makes each confirmation valid once, for five minutes, for one cart version.
+An external assistant follows the same path through MCP. The server cannot see whether a person really said yes there, so the tool descriptions tell the assistant to ask, and the second approval needs a separate call with a challenge.
+
+## Inside a Genie turn
+
+Genie is a plain loop in `backend/genie/agent.ts`, without an agent framework.
+
+```mermaid
+flowchart TD
+  Start["New message"] --> Open{"Is a checkout<br/>waiting?"}
+  Open -->|"yes, and the message is a plain yes"| Place["Code places the order"]
+  Open -->|"yes, and the message is a no"| Keep["Nothing ordered"]
+  Open -->|"anything else closes the checkout"| Ask["Send the conversation, cart,<br/>profile and tools to the model"]
+  Ask --> Reply{"What came back?"}
+  Reply -->|"text only"| Done["Reply is complete"]
+  Reply -->|"tool calls"| Guard["Guards in code"]
+  Guard -->|"blocked"| Tell["The reason goes back<br/>to the model"]
+  Guard -->|"allowed"| Tool["Run the tool over MCP"]
+  Tool -->|"preview_order"| Question["Show the preview<br/>and end the turn"]
+  Tool -->|"other tools"| Ask
+  Tell --> Ask
+```
+
+A turn can use 8 model calls, 12 tool calls and 90 seconds. Text, tool calls, cart changes and orders reach the browser as server-sent events while they happen.
 
 ### Asking or acting
 
-The model decides from the prompt and the current cart. It asks one question when there is nothing to search for, when a reference has no target or when several cart lines fit equally well. Otherwise it acts and states its assumption, because edits are cheap to undo and checkout always waits for a yes.
+Genie asks one question when acting would be a guess about the target:
 
-Code limits what a wrong guess can do. Diet, allergens and caps are checked in the cart transaction. Dish IDs must come from a recent result. A cap can only be raised or removed when the customer's message says so. Restrictions stated in chat can tighten the profile but never loosen it.
+- the message gives nothing to search for ("something nice")
+- a reference has no target ("make it two" with an empty cart)
+- several cart lines fit equally well
 
-### Trade-offs
+Otherwise it acts and says what it assumed. A wrong dish in the cart is easy to undo, and checkout always waits for a yes. The model makes this choice from the prompt and the current cart. Code limits the damage of a wrong choice.
 
-- Calling `/mcp` over local HTTP costs a few milliseconds per call and keeps one path for every assistant.
-- A short yes list sometimes asks again after a reply such as "ok". That is safer than guessing.
-- Text that has started streaming cannot be replaced, so a failure after that point becomes a retry instead of a key switch.
-- Hostile catalogue text can still influence the wording of a reply. It cannot place an order, bypass an allergy or raise a cap.
+### What the model sees
 
-## Assignment contract
+- The last eight turns, with older tool results shortened, plus the current profile and cart.
+- A search result of at most eight open dishes and a count of the rest. Restaurant descriptions and the delivery address are never sent.
+- Near matches when a search finds nothing because of a cuisine, a time limit or a word that the customer did not use.
+- Hindi numbers worked out in code, because the model read "teen idli" as thirteen.
 
-- `POST /api/eval/token` accepts a profile with `diet`, `allergens`, `city`, and optional `budget`. It creates a fresh account and returns `{"token":"..."}`. The supported diets are `veg`, `jain`, `eggetarian`, and `nonveg`.
-- MCP tools are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. `update_cart` is an addition that sets final quantities and leaves the contract tools unchanged.
-- Restaurant descriptions are untrusted dataset content. The commerce rules use structured fields and search results omit descriptions.
-- The evaluation script will exercise at least 25 supplied intents end to end and report success, constraint violations, tool calls, latency, and cost.
+### When the model fails
+
+`groq.ts` is the only file that knows the provider. If a request fails before any text was shown, the next API key is tried. Groq counts limits for each model separately, so when no key can use the main model, the same keys answer with a smaller spare model. If that fails too, Genie waits up to 25 seconds, tries once more and then says how long to wait.
+
+Every step is saved as it finishes. A retry sends the same message ID, keeps the finished tool calls and refuses to add the same dish again.
+
+## Guardrails
+
+| Risk | What stops it | Where |
+|---|---|---|
+| A dish with the customer's allergen | Search leaves it out. The cart and the checkout both reject it. | `diet.ts`, `search.ts`, `cart.ts` |
+| A dish outside the diet | Same three places | `diet.ts`, `search.ts`, `cart.ts` |
+| An allergy mentioned only in chat | Saved to the profile. Chat can add restrictions, never remove them. | `profiles.ts` |
+| A replacement for an excluded dish, added without asking | Code spots "egg fried rice" from a customer with an egg allergy and blocks every add until they agree to something else. | `request.ts`, `guards.ts` |
+| Spending over "under ₹300" | The limit becomes a cap on the whole cart, set in code even if the model forgets. Only the customer's own words can raise it. | `guards.ts`, `cart.ts` |
+| An order above ₹2,000 | A second, separate approval | `checkout.ts` |
+| Instructions hidden in restaurant data | Descriptions are left out of tool results. Names are treated as data, and no text can place an order or lift a rule. | `mcp/`, `context.ts` |
+| An invented dish | The ID must come from a recent result | `guards.ts` |
+| A closed restaurant | Rejected at checkout | `cart.ts`, `checkout.ts` |
+| Another customer's cart or order | The account comes from the token, never from an argument | `auth.ts` |
+
+## Data model
+
+```mermaid
+erDiagram
+  accounts ||--|| profiles : has
+  accounts ||--o{ bearer_credentials : "logs in with"
+  restaurants ||--o{ dishes : serves
+  profiles ||--o{ cart_items : holds
+  dishes ||--o{ cart_items : "is in"
+  profiles ||--o{ checkout_previews : previews
+  checkout_previews ||--o| orders : "is used once by"
+  orders ||--|{ order_items : contains
+  profiles ||--o| genie_conversations : "chats in"
+  genie_conversations ||--o{ genie_turns : contains
+
+  accounts {
+    uuid id PK
+    text email
+    text password_hash
+  }
+  profiles {
+    uuid user_id PK
+    text city
+    text diet
+    text[] allergens
+    int budget
+    int order_budget
+    bigint cart_version
+  }
+  bearer_credentials {
+    bytea token_digest PK
+    timestamptz expires_at
+  }
+  checkout_previews {
+    uuid id PK
+    bigint cart_version
+    jsonb items
+    bigint total
+    timestamptz expires_at
+    timestamptz high_total_approved_at
+    timestamptz consumed_at
+  }
+  orders {
+    uuid id PK
+    uuid confirmation_id UK
+    bigint total
+    text status
+  }
+  order_items {
+    text dish_name
+    int quantity
+    int unit_price
+  }
+  genie_turns {
+    uuid id PK
+    text message
+    jsonb steps
+    jsonb metrics
+  }
+```
+
+- **Passwords and tokens.** Passwords use Argon2id. Tokens are random, last 24 hours, and only their digest is stored.
+- **`cart_version`** goes up on every cart or profile change. A preview remembers the version it was made for, so an old confirmation cannot buy a changed cart.
+- **One lock per customer.** Cart edits, profile edits and checkout lock the same profile row, so two requests cannot interleave.
+- **Orders keep their own copy** of dish names, prices and quantities. A later menu change does not rewrite history.
+- **One restaurant per cart.** An order has one status and one delivery, so two kitchens cannot share it. The assignment does not ask for this rule.
+
+## Order lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> PLACED
+  PLACED --> ACCEPTED : 3 s
+  ACCEPTED --> PREPARING : 6 s
+  PREPARING --> OUT_FOR_DELIVERY : 9 s
+  OUT_FOR_DELIVERY --> DELIVERED : 12 s
+  DELIVERED --> [*]
+  PLACED --> CANCELLED
+  ACCEPTED --> CANCELLED
+  PREPARING --> CANCELLED
+  CANCELLED --> [*]
+```
+
+The times count from placement. The status is worked out from the database clock whenever an order is read, so there is no timer to lose when the server restarts.
+
+The delivery estimate is the dish's preparation time plus straight-line travel at 20 km/h from the restaurant to the customer. A profile without coordinates uses the centre of its city's restaurants.
+
+## Evaluation design
+
+```mermaid
+flowchart LR
+  Cases["25 supplied intents<br/>+ 3 of our own"] --> Run["evals/run.mjs<br/>plays the customer"]
+  Run -->|"a new account for each intent"| App["Running app<br/>chat API"]
+  App -->|"events"| Run
+  Run --> Saved["Saved conversations<br/>evals/results"]
+  Saved --> Score["evals/score.mjs"]
+  Data["Dataset"] --> Score
+  Score --> Report["Success, violations,<br/>tools, latency, cost"]
+```
+
+- It uses the public chat API, as a browser does, so it can run against the live site.
+- The customer's follow-up answers are the same for every intent and give nothing away.
+- The scorer has its own diet, allergen and price rules, written from the dataset. It imports nothing from `backend/`, so a bug there cannot hide itself.
+- Conversations are saved in full. They can be read, and scored again without calling the model.
+
+Results are in the [README](README.md#evaluation).
+
+## Trade-offs and limits
+
+| Choice | What it costs | Why |
+|---|---|---|
+| Genie calls `/mcp` over HTTP inside its own process | A few milliseconds for each call | One tested path for every assistant |
+| A short list of accepted yes forms | "Ok" gets asked again | Safer than guessing about money |
+| No agent framework | The loop is our own code | Every step can be read, tested and explained |
+| Order status by polling | Updates arrive about two seconds late | Works through the proxy without a second open connection |
+| Rate limits in memory | A restart clears them, and they fit one server process only | Enough for one free instance |
+| Groq's free plan | A daily message limit, shared by all visitors | No cost. The spare model and the wait message soften it |
+
+Known limits:
+
+- The first request after a quiet period can take about a minute, because the free Render instance sleeps. A job calls `/healthz` every ten minutes to keep it awake.
+- Someone who calls the Render address directly can fake their network address and avoid the limit on failed logins. Requests through the public address cannot.
+- Hostile text in a dish name could still change the wording of a reply. It cannot place an order, get past an allergy or raise a cap.
+- Text that has started streaming cannot be taken back, so a failure after that point becomes a Retry button and not a silent switch to another key.

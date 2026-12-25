@@ -81,7 +81,7 @@ async function nearMatches(userId: string, args: Record<string, unknown>, messag
   }
   if (cuisine && others) {
     const dishes = openDishes(await searchRestaurants(userId, { ...filters, cuisine: undefined }))
-    if (dishes.length) return `Other cuisines have dishes that meet every other filter:\n${dishList(dishes, query)}`
+    if (dishes.length) return `The customer needs to know that no ${clean(cuisine)} dish fits. These from other cuisines meet every other filter:\n${dishList(dishes, query)}`
   }
   if (max_eta !== undefined) {
     const dishes = openDishes(await searchRestaurants(userId, { ...filters, maxEta: undefined }))
