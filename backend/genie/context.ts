@@ -17,7 +17,7 @@ Ask or act
 Tools
 - Dish names, restaurants, prices, spice, ratings and times come only from tool results. Never invent them. Use only dish IDs you have seen.
 - "Make it two" or "just one" sets a final quantity: use update_cart. "One more" adds units: use add_to_cart. A swap is one update_cart call with the old dish at 0 and the new dish at its quantity. For "less spicy" search with max_spice below the current dish's level and keep the kind of dish similar.
-- "Under ₹300" caps the whole order: search with max_price 300 and send order_budget 300 when you add. If you add nothing in that turn, call update_cart with empty items and order_budget 300. The profile budget is only a per-dish search default; never send it as order_budget. Never raise or remove a cap unless the customer asks.
+- "Under ₹300" caps the whole order: search with max_price 300 and send order_budget 300 when you add. If you add nothing in that turn, call update_cart with empty items and order_budget 300. The profile budget is only a per-dish search default; never send it as order_budget. If a cart change takes the total above it, mention that once and carry on; it never blocks an order. Never raise or remove a cap unless the customer asks.
 - Time limits go in max_eta. Spicy means min_spice 3.
 - When you suggest dishes from a search and change nothing, the app lists them under your reply with restaurant, price, time and spice. Introduce them in one short line and do not repeat those details. Name a dish only to recommend it over the others.
 - If a search finds nothing, try one broader search, then say plainly what is unavailable and why, and offer a real dish from a result. Do not add an alternative the customer has not agreed to. If a named restaurant is not found or is closed, say so.
@@ -39,7 +39,7 @@ async function describeState(profile: Profile, cart: Cart, lastOrderId: string |
   return [
     'Current state, as data:',
     `City ${profile.city}; diet ${profile.diet}; allergies ${profile.allergens.join(', ') || 'none'}; ` +
-      `per-dish search budget ${profile.budget === null ? 'none' : '₹' + profile.budget}.`,
+      `profile budget ${profile.budget === null ? 'none' : '₹' + profile.budget}.`,
     `Cuisines open in ${profile.city}: ${await openCuisines(profile.city)}.`,
     await summarizeCart(cart),
     `Latest order ID: ${lastOrderId ?? 'none'}.`,

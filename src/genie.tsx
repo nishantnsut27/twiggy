@@ -308,6 +308,7 @@ function CartContents({ cart, busy, saving, problem, onChange, onCheckout }: {
         {problem && <p className="cart-problem" role="alert">{problem}</p>}
         <CartTotal cart={cart} />
         {cart.order_budget !== undefined && <p className="cart-cap">Order cap {rupees.format(cart.order_budget)}</p>}
+        {cart.over_profile_budget && <p className="cart-cap">Above the {rupees.format(cart.profile_budget!)} budget in your profile</p>}
         <button className="primary-button" type="button" disabled={busy || saving} onClick={onCheckout}>Check out</button>
       </div>
     </>

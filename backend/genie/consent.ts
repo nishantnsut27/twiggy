@@ -1,3 +1,4 @@
+import type { Cart } from '../cart'
 import type { CheckoutStep, PendingCheckout } from './conversation'
 
 const approvals = new Set([
@@ -31,10 +32,12 @@ export const isCancellation = (message: string) => cancellations.has(plain(messa
 const rupees = (value: number) => '₹' + value.toLocaleString('en-IN')
 
 export function firstApproval(preview: Record<string, unknown>): PendingCheckout {
-  const { items, total, order_budget, expires_at, confirmation_id } = preview as unknown as PendingCheckout
+  const { items, total, order_budget, profile_budget, over_profile_budget, expires_at, confirmation_id } =
+    preview as unknown as PendingCheckout & Cart
   return {
     type: 'checkout', stage: 'first', items, total, order_budget, expires_at, confirmation_id,
-    question: `Place this order for ${rupees(total)}?`,
+    question: (over_profile_budget ? `This is above the ${rupees(profile_budget!)} budget in your profile. ` : '') +
+      `Place this order for ${rupees(total)}?`,
   }
 }
 

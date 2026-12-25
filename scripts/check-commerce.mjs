@@ -9,6 +9,7 @@ let stopServer
 
 const password = 'twiggy-integration-password-29'
 const vegProfile = { city: 'Pune', diet: 'veg', allergens: [], budget: 500 }
+const emptyCart = { items: [], total: 0, profile_budget: 500, over_profile_budget: false }
 async function request(method, path, { token, body, status = 200, code } = {}) {
   const response = await fetch(base + path, {
     method,
@@ -195,7 +196,7 @@ async function verifyOrderBudget(f) {
     await place(token, exact.confirmation_id, 409, 'order_budget_exceeded')
     await setPrice(f.veg, 180)
     await place(token, exact.confirmation_id)
-    assert.deepEqual(await cart(token), { items: [], total: 0 })
+    assert.deepEqual(await cart(token), emptyCart)
     await budget(0)
     await add(token, f.veg, 1, rejected)
     await budget(null)
@@ -208,13 +209,12 @@ async function verifyOrderBudget(f) {
 }
 
 async function verifyCart(user, other, f) {
-  const empty = { items: [], total: 0 }
-  assert.deepEqual(await cart(other), empty)
+  assert.deepEqual(await cart(other), emptyCart)
   await Promise.all([add(user, f.veg), add(user, f.veg)])
   const before = await cart(user)
   assert.equal(before.items[0].quantity, 2)
   assert.equal(before.total, f.veg.price * 2)
-  assert.deepEqual(await cart(other), empty)
+  assert.deepEqual(await cart(other), emptyCart)
   await setQuantity(other, f.veg, 2, { status: 404, code: 'cart_item_not_found' })
   for (const dish of [f.egg, f.meat]) {
     await add(user, dish, 1, { status: 409, code: 'diet_conflict' })
@@ -246,7 +246,7 @@ async function verifyCart(user, other, f) {
   await add(unrestricted, f.meat)
 
   assert.equal((await setQuantity(user, f.veg, 1)).items[0].quantity, 1)
-  assert.deepEqual(await remove(other, f.veg), empty)
+  assert.deepEqual(await remove(other, f.veg), emptyCart)
   assert.equal((await cart(user)).items[0].quantity, 1)
   console.log('Isolated carts, concurrent adds, all four diets, allergen conflicts, quantities and rollback passed.')
 }
@@ -336,8 +336,8 @@ async function verifyOrderFlow(user, other, f) {
     [high.confirmation_id, competing.confirmation_id],
   )
   assert.equal(count, 1)
-  assert.deepEqual(await cart(user), { items: [], total: 0 })
-  assert.deepEqual(await cart(other), { items: [], total: 0 })
+  assert.deepEqual(await cart(user), { ...emptyCart, profile_budget: 900 })
+  assert.deepEqual(await cart(other), emptyCart)
   const used = (await db.query('SELECT confirmation_id FROM orders WHERE id = $1', [highOrder.id])).rows[0]
   await place(user, used.confirmation_id, 409, 'confirmation_used')
   await track(other, highOrder.id, 404, 'order_not_found')

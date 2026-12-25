@@ -65,7 +65,7 @@ function ProfileFields({ profile, onChange }: { profile: Profile; onChange: (pro
           </label>
         ))}
       </fieldset>
-      <Field label="Budget per dish (₹)" hint="Optional. Used as the default price limit when searching.">
+      <Field label="Budget per dish (₹)" hint="Optional. The default price limit when searching. You also get a warning when your cart goes above it.">
         <input type="number" inputMode="numeric" min={0} max={100000} step={1} value={profile.budget ?? ''}
           onChange={(event) => update({ budget: event.target.value === '' ? null : Number(event.target.value) })} />
       </Field>

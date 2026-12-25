@@ -92,7 +92,7 @@ export async function summarizeCart(cart: Cart) {
   return [
     ...cart.items.map((item) => `${item.dish_id} ${clean(item.dish_name)} × ${item.quantity} | ${item.restaurant_id} ` +
       `${clean(item.restaurant_name)} | ₹${item.unit_price} each | spice ${spice.get(item.dish_id)}`),
-    `Cart total ₹${cart.total}; ${cap}.`,
+    `Cart total ₹${cart.total}; ${cap}.` + (cart.over_profile_budget ? ` This is above the customer's ₹${cart.profile_budget} profile budget, which is a warning and not a cap.` : ''),
   ].join('\n')
 }
 

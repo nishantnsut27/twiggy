@@ -19,7 +19,13 @@ type CartLine = DietaryDish & {
 export type CartItem = Pick<CartLine, 'dish_id' | 'dish_name' | 'restaurant_id' | 'restaurant_name' | 'quantity' | 'unit_price'> & {
   subtotal: number
 }
-export type Cart = { items: CartItem[]; total: number; order_budget?: number }
+export type Cart = {
+  items: CartItem[]
+  total: number
+  order_budget?: number
+  profile_budget?: number
+  over_profile_budget?: boolean
+}
 
 function dishId(value: unknown): string {
   if (typeof value !== 'string' || !/^D[0-9]{4}$/.test(value)) badInput('Dish ID must have the form D0001.')
@@ -37,7 +43,8 @@ export async function readCart(client: PoolClient | typeof pool, userId: string,
   return rows
 }
 
-export function summarizeCart(lines: CartLine[], budget: number | null): Cart {
+// order_budget is a cap that blocks. The profile budget only warns.
+export function summarizeCart(lines: CartLine[], { order_budget, budget }: { order_budget: number | null; budget: number | null }): Cart {
   let total = 0
   const items = lines.map((line) => {
     const { dish_id, dish_name, restaurant_id, restaurant_name, quantity, unit_price } = line
@@ -48,7 +55,12 @@ export function summarizeCart(lines: CartLine[], budget: number | null): Cart {
     }
     return { dish_id, dish_name, restaurant_id, restaurant_name, quantity, unit_price, subtotal }
   })
-  return budget === null ? { items, total } : { items, total, order_budget: budget }
+  return {
+    items,
+    total,
+    ...(order_budget !== null && { order_budget }),
+    ...(budget !== null && { profile_budget: budget, over_profile_budget: total > budget }),
+  }
 }
 
 export function enforceOrderBudget(cart: Cart): Cart {
@@ -82,7 +94,7 @@ export async function advanceCartVersion(client: PoolClient, userId: string) {
 export async function getCart(userId: string) {
   return transaction(async (client) => {
     const profile = await loadProfile(client, userId, true)
-    return summarizeCart(await readCart(client, userId), profile.order_budget)
+    return summarizeCart(await readCart(client, userId), profile)
   })
 }
 
@@ -94,7 +106,7 @@ export async function setOrderBudget(userId: string, value: unknown) {
   const budget = value === null ? null : integer(value, 'Order budget')
   return transaction(async (client) => {
     const profile = await loadProfile(client, userId, true)
-    const cart = enforceOrderBudget(summarizeCart(await readCart(client, userId, true), budget))
+    const cart = enforceOrderBudget(summarizeCart(await readCart(client, userId, true), { ...profile, order_budget: budget }))
     if (profile.order_budget !== budget) {
       await saveOrderBudget(client, userId, budget)
     }
@@ -128,7 +140,7 @@ async function writeCartItem(userId: string, rawDishId: unknown, rawQuantity: un
 
     const lines = await readCart(client, userId, true)
     validateCart(lines, profile)
-    const cart = enforceOrderBudget(summarizeCart(lines, budget ?? profile.order_budget))
+    const cart = enforceOrderBudget(summarizeCart(lines, { ...profile, order_budget: budget ?? profile.order_budget }))
     if (budget !== undefined && budget !== profile.order_budget) {
       await saveOrderBudget(client, userId, budget)
     }
@@ -191,7 +203,7 @@ export async function updateCart(userId: string, rawItems: unknown, rawBudget?: 
     const budget = requestedBudget === undefined ? profile.order_budget : requestedBudget
     const budgetChanged = budget !== profile.order_budget
     const lines = await readCart(client, userId, true)
-    const cart = summarizeCart(lines, budget)
+    const cart = summarizeCart(lines, { ...profile, order_budget: budget })
     // Removals and reductions skip these checks so a cart can always be repaired after a profile or price change.
     if (increased) validateCart(lines, profile)
     if (increased || budgetChanged) enforceOrderBudget(cart)
@@ -206,6 +218,6 @@ export async function removeCartItem(userId: string, rawDishId: unknown) {
     const profile = await loadProfile(client, userId, true)
     const { rowCount } = await client.query('DELETE FROM cart_items WHERE user_id = $1 AND dish_id = $2', [userId, id])
     if (rowCount) await advanceCartVersion(client, userId)
-    return summarizeCart(await readCart(client, userId), profile.order_budget)
+    return summarizeCart(await readCart(client, userId), profile)
   })
 }

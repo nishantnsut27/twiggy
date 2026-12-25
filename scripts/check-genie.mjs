@@ -154,6 +154,19 @@ async function verifyGuardrails(f) {
   console.log('Forced orders, allergens, caps, invented dishes, bad arguments and runaway loops blocked.')
 }
 
+async function verifyProfileBudget(f) {
+  const token = await customer({ budget: 300 })
+  await setPrice(f.dish, 200)
+  const within = await say(token, f.dish.id, [call('add_to_cart', { dish_id: f.dish.id, quantity: 1 }), ok])
+  assert.doesNotMatch(within.tools[0].result, /above the customer's/)
+  const over = await say(token, 'make it two', [call('update_cart', { items: [{ dish_id: f.dish.id, quantity: 2 }] }), call('preview_order', {})])
+  assert.match(over.tools[0].result, /above the customer's ₹300 profile budget/)
+  assert.equal(over.checkout.question, 'This is above the ₹300 budget in your profile. Place this order for ₹400?')
+  assert.equal((await say(token, 'yes')).orders[0].total, 400)
+  await setPrice(f.dish, f.dish.price)
+  console.log('A cart above the profile budget is mentioned at checkout and can still be ordered.')
+}
+
 async function verifyRestrictions(f) {
   const token = await customer({ diet: 'nonveg', allergens: ['soy'] })
   await fill(token, f.peanut)
@@ -405,7 +418,7 @@ async function verifyMessageLimit() {
   assert(Number(blocked.headers.get('retry-after')) <= 60)
   const { code, error } = await blocked.json()
   assert.equal(code, 'too_many_requests')
-  assert.match(error, /Try again in \d+ seconds?\./)
+  assert.match(error, /Try again in \d+ (second|minute)s?\./)
   assert.equal((await conversation(token)).turns.length, 10)
   await say(await customer(), 'hello', [ok])
   console.log('An eleventh message in a minute is refused without touching the conversation or other customers.')
@@ -461,6 +474,7 @@ async function verifyWithModel(fixture) {
   }
   await verifyEdits(f)
   await verifyGuardrails(f)
+  await verifyProfileBudget(f)
   await verifyRestrictions(f)
   await verifySearchSummaries(f)
   await verifyConsent(f)

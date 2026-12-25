@@ -39,7 +39,7 @@ async function checkoutCart(client: PoolClient, userId: string, profile: Awaited
   const lines = await readCart(client, userId, true)
   if (!lines.length) throw new ApiError(409, 'cart_empty', 'The cart is empty.')
   validateCart(lines, profile, true)
-  return enforceOrderBudget(summarizeCart(lines, profile.order_budget))
+  return enforceOrderBudget(summarizeCart(lines, profile))
 }
 
 async function confirmCurrentCart(client: PoolClient, userId: string, id: string) {
@@ -123,7 +123,7 @@ async function placeConfirmedCart(client: PoolClient, userId: string, id: string
   )
   await client.query('DELETE FROM cart_items WHERE user_id = $1', [userId])
   await client.query('UPDATE profiles SET order_budget = NULL, cart_version = cart_version + 1 WHERE user_id = $1', [userId])
-  return { ...order, ...cart }
+  return { ...order, items: cart.items, total: cart.total }
 }
 
 export async function placeOrder(userId: string, rawId: unknown) {

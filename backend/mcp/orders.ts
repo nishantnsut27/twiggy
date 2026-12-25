@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { placeMcpOrder, previewCart } from '../checkout'
 import { cancelOrder, trackOrder } from '../orders'
 import { toolResult } from './result'
-import { cart, cartItems, emptyInput } from './schemas'
+import { budgetAdvice, cart, cartItems, emptyInput } from './schemas'
 
 const id = z.guid()
 const orderInput = z.strictObject({ order_id: id })
@@ -24,7 +24,7 @@ function serializeOrder(value: Awaited<ReturnType<typeof trackOrder>>) {
 
 export function registerOrderTools(server: McpServer, userId: string) {
   server.registerTool('preview_order', {
-    description: 'Quote the exact cart and return a five-minute confirmation ID. Show the items and total and wait for explicit consent before calling place_order.',
+    description: `Quote the exact cart and return a five-minute confirmation ID. Show the items and total and wait for explicit consent before calling place_order. ${budgetAdvice}`,
     inputSchema: emptyInput,
     outputSchema: cart.extend({
       confirmation_id: id, expires_at: z.iso.datetime(), requires_additional_approval: z.boolean(),

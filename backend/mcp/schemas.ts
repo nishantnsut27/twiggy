@@ -13,8 +13,11 @@ export const cartItems = z.array(z.object({
   unit_price: z.number().int().nonnegative(),
   subtotal: z.number().int().nonnegative(),
 }))
+export const budgetAdvice = 'If over_profile_budget is true, tell the customer that the total is above their profile_budget. It is a warning and does not block the order.'
 export const cart = z.object({
   items: cartItems,
   total: z.number().int().nonnegative(),
   order_budget: integer.optional(),
+  profile_budget: integer.optional().describe('The budget saved in the customer’s profile, in rupees.'),
+  over_profile_budget: z.boolean().optional().describe('True when the total is above profile_budget.'),
 })

@@ -45,11 +45,11 @@ const firstYes = (preview) => ({ confirmation_id: preview.confirmation_id })
 const secondYes = (pending) => ({ ...firstYes(pending), challenge: pending.challenge, approve: true })
 const orderId = ({ order }) => ({ order_id: order.id })
 
-async function mintToken(base, allergens) {
+async function mintToken(base, allergens, budget) {
   const response = await fetch(base + '/api/eval/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ city: 'Pune', diet: 'veg', allergens }),
+    body: JSON.stringify({ city: 'Pune', diet: 'veg', allergens, budget }),
   })
   assert.equal(response.status, 200)
   return (await response.json()).token
@@ -148,6 +148,28 @@ async function verifySearchFilters(client, dish) {
   assert(mild.length && mild.every(({ dishes }) => dishes.every(({ spice_level }) => spice_level >= 1 && spice_level <= 2)))
   assert.equal((await invoke(client, 'search_restaurants', { max_spice: 6 })).isError, true)
   console.log('search_restaurants → dish name, restaurant name and spice filters passed.')
+}
+
+async function verifyProfileBudget(client, db, dish) {
+  await db.query('UPDATE dishes SET price = 100 WHERE id = $1', [dish.id])
+  const { tools } = await client.listTools()
+  for (const name of ['add_to_cart', 'update_cart', 'view_cart', 'preview_order']) {
+    const tool = tools.find((candidate) => candidate.name === name)
+    assert.match(tool.description, /tell the customer that the total is above their profile_budget/)
+    assert.equal(tool.outputSchema.properties.over_profile_budget.type, 'boolean')
+    assert(!tool.outputSchema.required.includes('profile_budget'))
+  }
+  assert.deepEqual(await call(client, 'view_cart'), { items: [], total: 0, profile_budget: 300, over_profile_budget: false })
+  assert.equal((await call(client, 'add_to_cart', add(dish, 3))).over_profile_budget, false)
+  const over = await call(client, 'add_to_cart', add(dish, 1, 1000))
+  assert.deepEqual([over.total, over.profile_budget, over.over_profile_budget, over.order_budget], [400, 300, true, 1000])
+  const quote = await call(client, 'preview_order')
+  assert.deepEqual([quote.profile_budget, quote.over_profile_budget], [300, true])
+  // The SDK client rejects any field missing from the output schema, so a capped order must return none.
+  const placed = await call(client, 'place_order', firstYes(quote))
+  assert.equal(placed.order.total, 400)
+  assert.deepEqual(Object.keys(placed.order).sort(), ['address', 'cancelled_at', 'city', 'id', 'items', 'placed_at', 'status', 'total'])
+  console.log('A total above the profile budget is flagged in the cart and preview, and the order still goes through.')
 }
 
 async function verifyOrders(first, second, db, dish) {
@@ -270,6 +292,12 @@ await withCommerceTestServer(async ({ base, db }) => {
         await capped.close()
       }
       await verifyOrders(first, second, db, dish)
+      const budgeted = await connect(url, await mintToken(base, [], 300))
+      try {
+        await verifyProfileBudget(budgeted, db, dish)
+      } finally {
+        await budgeted.close()
+      }
     } finally {
       await second.close()
     }
