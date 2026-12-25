@@ -2,6 +2,7 @@ import type { DietaryDish } from '../backend/diet'
 import { CityNotice } from './browse'
 import { AddControl, CartBar, type ChangeCart } from './cart'
 import { DietMark, ListMessage, rated, rememberCity, rupees, Segments, useList, useRestaurants, type Restaurant } from './catalogue'
+import { CuisinePhoto } from './cuisine-photo'
 import { allergenNames, conflictWith, profileData, useCartChange } from './customer'
 import { NotFound } from './not-found'
 import { Link, loginPath, navigate, PageHeading, useLocation } from './router'
@@ -61,7 +62,7 @@ function DishGroup({ group: { name, dishes }, restaurant, blocked, busy, onChang
       </header>
       <ul>
         {dishes.map(({ dish, size }, index) => (
-          <li key={dish.id} data-dish={dish.id}>
+          <li key={dish.id}>
             <span className="dish-size">{size}</span>
             <span className="dish-details">{dish.prep_minutes} min · Spice {dish.spice_level}/5 · {rated(dish.rating)}</span>
             {conflicts[index] && !shared && <span className="dish-conflict">{conflicts[index]}</span>}
@@ -132,7 +133,7 @@ export function RestaurantPage({ id, onAskGenie }: { id: string; onAskGenie: (me
     <main className="restaurant">
       <Link className="text-link" to={`/restaurants?${new URLSearchParams({ city })}`}>All restaurants in {city}</Link>
       <div className="menu-banner" data-cuisine={cuisine}>
-        {cuisine === 'South Indian' && <div className="menu-photo" aria-hidden="true" />}
+        <CuisinePhoto cuisine={cuisine} sizes="(max-width: 760px) 100vw, 860px" eager />
         <div className="menu-banner-content">
           <PageHeading title={name}>{name}</PageHeading>
           <p>{cuisine} · {rated(rating)} · <span className="hours">{open_hours.replace('-', ' to ')}</span></p>

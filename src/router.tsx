@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 
-export type Route =
+type Route =
   | { name: 'home' | 'restaurants' | 'genie' | 'profile' | 'login' | 'signup' | 'missing' }
   | { name: 'restaurant' | 'order'; id: string }
 

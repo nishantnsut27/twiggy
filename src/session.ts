@@ -59,6 +59,8 @@ export async function request<T>(path: string, options?: Parameters<typeof send>
   return (await send(path, options)).json()
 }
 
+export const wait = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds))
+
 export function problemText(error: unknown) {
   return error instanceof RequestError ? error.message : 'Could not reach Twiggy. Check your connection and try again.'
 }

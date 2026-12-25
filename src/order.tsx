@@ -4,11 +4,10 @@ import { ListMessage } from './catalogue'
 import type { Order } from './genie-stream'
 import { NotFound } from './not-found'
 import { Link, PageHeading } from './router'
-import { problemText, request, RequestError } from './session'
-import { Tiffin } from './tiffin'
+import { problemText, request, RequestError, wait } from './session'
+import { Thali } from './thali'
 
 const orderStages = { PLACED: 'Placed', ACCEPTED: 'Accepted', PREPARING: 'Preparing', OUT_FOR_DELIVERY: 'On the way', DELIVERED: 'Delivered' }
-const wait = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds))
 
 // A poll that was already on its way must not undo a cancellation.
 export const newerOrder = (current: Order, next: Order) => current.status === 'CANCELLED' ? current : next
@@ -101,7 +100,7 @@ export function OrderPage({ id }: { id: string }) {
   const placed = order.placed_at && new Date(order.placed_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
   return (
     <main className="order">
-      <div className="order-stage"><Tiffin tiers={order.items.length} sealed={order.status !== 'CANCELLED'} busy={false} /></div>
+      <div className="order-stage"><Thali lids={order.items.length} closed={order.status !== 'CANCELLED'} /></div>
       <div className="order-details">
         <PageHeading title="Your order">Your order</PageHeading>
         <p className="order-facts">

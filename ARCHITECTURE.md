@@ -40,7 +40,7 @@ Genie is a loop written directly in `backend/genie/agent.ts`, without an agent f
 - `genie_turns` stores each message with its ordered steps: text, tool calls, checkouts and orders. The same steps rebuild both the screen and the model's context. Token use, latency and tool-call counts are stored with the turn for the evaluation.
 - The browser sends only the new message. It cannot rewrite history or tool results.
 - Dish cards take the name, price, spice, rating and ETA from the stored search result. They appear only for dishes that Genie names with the restaurant, so a mistake in the reply cannot change a price on a card.
-- The 3D tiffin in `src/tiffin-scene.ts` is a separate bundle of about 150 kB compressed, loaded on demand. It only reads the cart state and is hidden from screen readers, because the cart next to it says the same thing.
+- The 3D thali in `src/thali-scene.ts` is a separate bundle of about 145 kB compressed, loaded after the page. The canvas is hidden from screen readers. On the home page each katori also has a real button with its cuisine's name, and elsewhere the text next to the thali says the same thing. `src/thali-layout.ts` holds the positions that the scene, the still picture and the buttons share.
 - The model sees the last eight turns, with older tool results shortened, plus the current profile and cart. A search result becomes at most eight open dishes and a count of the rest. The delivery address is never sent.
 - A disconnect stops the model request but lets a running tool finish and be saved. A retry reuses the message ID, keeps finished tool calls and refuses to add the same dish again.
 

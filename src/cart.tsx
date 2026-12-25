@@ -6,10 +6,11 @@ import { Link } from './router'
 
 export type ChangeCart = (change: CartChange) => void
 
-export const cartSummary = (cart: Cart) => {
+export const countText = (cart: Cart) => {
   const count = units(cart)
-  return `${count} ${count === 1 ? 'item' : 'items'} · ${rupees.format(cart.total)}`
+  return `${count} ${count === 1 ? 'item' : 'items'}`
 }
+export const cartSummary = (cart: Cart) => `${countText(cart)} · ${rupees.format(cart.total)}`
 
 // Busy controls keep focus, so they are marked as disabled instead of being removed from the tab order.
 function CartButton({ label, text, className, busy, onPress }: {
@@ -24,7 +25,7 @@ function CartButton({ label, text, className, busy, onPress }: {
   )
 }
 
-export function Stepper({ id, name, quantity, busy, onChange }: {
+function Stepper({ id, name, quantity, busy, onChange }: {
   id: string
   name: string
   quantity: number

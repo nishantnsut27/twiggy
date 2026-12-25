@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
-import { AddControl, CartLines, cartSummary, CartTotal, type ChangeCart } from './cart'
-import { DietMark, rated, rupees } from './catalogue'
+import { AddControl, CartLines, cartSummary, CartTotal, countText, type ChangeCart } from './cart'
+import { DietMark, rated, rupees, useCuisines } from './catalogue'
 import { allergenNames, cartData, diets, profileData, useCartChange } from './customer'
 import {
   streamMessage, type Cart, type Checkout, type Conversation, type GenieEvent, type Order, type PendingCheckout,
@@ -10,14 +10,12 @@ import {
 import { suggestions } from './home'
 import { newerOrder, OrderCard } from './order'
 import { Link, PageHeading } from './router'
-import { problemText, request, RequestError, type Profile } from './session'
-import { Tiffin } from './tiffin'
+import { problemText, request, RequestError, wait, type Profile } from './session'
+import { Thali } from './thali'
 import { describeTool } from './tool-summary'
 import './genie.css'
 
 export type Opening = { message: string; send: boolean }
-
-const wait = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds))
 
 function applyEvent(turn: Turn, { event, data }: GenieEvent): Turn {
   const steps = [...turn.steps]
@@ -115,6 +113,7 @@ function CheckoutCard({ checkout, active, onAnswer }: {
   active: boolean
   onAnswer: (message: string) => void
 }) {
+  const { value: profile } = profileData.use()
   const expiry = new Date(checkout.expires_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
   if (!active) {
     return (
@@ -128,9 +127,14 @@ function CheckoutCard({ checkout, active, onAnswer }: {
     <section className="chat-card" aria-label="Checkout">
       <CartLines cart={checkout} />
       <CartTotal cart={checkout} />
+      {profile && (
+        <p className="checkout-address">
+          {profile.address ? `Delivering to ${profile.address}` : <>No delivery address saved. <Link to="/profile">Add one</Link></>}
+        </p>
+      )}
       <p className="checkout-question">{checkout.question}</p>
       <div className="card-actions">
-        <button className="primary-button" type="button" onClick={() => onAnswer('Yes')}>Yes</button>
+        <button className="primary-button is-key" type="button" onClick={() => onAnswer('Yes')}>Yes</button>
         <button className="action-button" type="button" onClick={() => onAnswer('Not yet')}>Not yet</button>
       </div>
       <p className="card-note">This price is held until {expiry}.</p>
@@ -309,7 +313,7 @@ function CartContents({ cart, busy, saving, problem, onChange, onCheckout }: {
         <CartTotal cart={cart} />
         {cart.order_budget !== undefined && <p className="cart-cap">Order cap {rupees.format(cart.order_budget)}</p>}
         {cart.over_profile_budget && <p className="cart-cap">Above the {rupees.format(cart.profile_budget!)} budget in your profile</p>}
-        <button className="primary-button" type="button" disabled={busy || saving} onClick={onCheckout}>Check out</button>
+        <button className="primary-button is-key" type="button" disabled={busy || saving} onClick={onCheckout}>Check out</button>
       </div>
     </>
   )
@@ -330,6 +334,7 @@ function CartSheet({ cart, children }: { cart: Cart; children: ReactNode }) {
         <div className="cart-body">
           <div className="sheet-head">
             <h2 id="sheet-heading" tabIndex={-1}>Your cart</h2>
+            <span className="cart-count">{countText(cart)}</span>
             <button className="text-button" type="button" onClick={() => sheet.current?.close()}>Close</button>
           </div>
           {children}
@@ -362,9 +367,10 @@ export function Genie({ opening, onOpened }: { opening?: Opening; onOpened: () =
   const sealed = Boolean(ordered && ordered.status !== 'CANCELLED' && !filled)
   const empty = phase === 'ready' && turns.length === 0
   const panel = filled || sealed ? 'cart' : empty ? 'stage' : 'away'
-  // Before the first dish the open tiffin is a picture of what Genie does. After that it holds the real cart.
-  const tiers = sealed ? ordered!.items.length : filled ? cart!.items.length : empty ? 3 : 0
-  const tiffin = <Tiffin tiers={tiers} sealed={sealed} busy={busy} />
+  // Before the first dish the thali shows what the city cooks. After that it holds one covered katori for each dish in the cart.
+  const cuisines = useCuisines(profile?.city).map(({ cuisine }) => cuisine)
+  const lids = sealed ? ordered!.items.length : filled ? cart!.items.length : 0
+  const thali = <Thali city={profile?.city} cuisines={lids ? [] : cuisines} lids={lids} closed={sealed} busy={busy} />
 
   useEffect(() => {
     if (!opening || phase !== 'ready' || opened.current) return
@@ -442,7 +448,7 @@ export function Genie({ opening, onOpened }: { opening?: Opening; onOpened: () =
           )}
           {empty && (
             <div className="chat-empty">
-              {narrow && !filled && <div className="chat-tiffin">{tiffin}</div>}
+              {narrow && !filled && <div className="chat-thali">{thali}</div>}
               <h2>What would you like to eat?</h2>
               <p>Genie searches open restaurants in your city and follows your diet and allergies. Nothing is ordered until you say yes.</p>
             </div>
@@ -499,10 +505,13 @@ export function Genie({ opening, onOpened }: { opening?: Opening; onOpened: () =
       {!narrow && (
         <aside className="cart-side" aria-labelledby={panel === 'cart' ? 'cart-heading' : undefined} aria-hidden={panel === 'cart' ? undefined : true}>
           <div className="cart-panel">
-            <div className="cart-stage">{tiffin}</div>
+            <div className="cart-stage">{thali}</div>
             {panel === 'cart' && (
               <div className="cart-body">
-                <h2 id="cart-heading" tabIndex={-1}>{sealed ? 'Packed' : 'Your cart'}</h2>
+                <div className="sheet-head">
+                  <h2 id="cart-heading" tabIndex={-1}>{sealed ? 'Order placed' : 'Your cart'}</h2>
+                  {contents && <span className="cart-count">{countText(cart)}</span>}
+                </div>
                 {contents || <p className="card-note">Your order is in the chat.</p>}
               </div>
             )}

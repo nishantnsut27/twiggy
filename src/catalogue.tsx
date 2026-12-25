@@ -70,6 +70,17 @@ export function useList<T>(url: string) {
 
 export const useRestaurants = () => useList<Restaurant>('/api/restaurants')
 
+// The cuisines a city has, in the order its restaurants are listed.
+export function useCuisines(city?: string) {
+  const { items } = useRestaurants()
+  const cuisines = new Map<string, { cuisine: string; open: number; all: number }>()
+  for (const { cuisine, is_open } of items?.filter((restaurant) => restaurant.city === city) ?? []) {
+    const { open, all } = cuisines.get(cuisine) ?? { open: 0, all: 0 }
+    cuisines.set(cuisine, { cuisine, open: open + Number(is_open), all: all + 1 })
+  }
+  return [...cuisines.values()]
+}
+
 export function DietMark({ type }: { type: string }) {
   return <span className={`diet-mark is-${type}`} role="img" aria-label={dietLabels[type] ?? type} />
 }

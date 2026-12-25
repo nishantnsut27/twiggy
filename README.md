@@ -43,7 +43,9 @@ Open [Genie](http://localhost:3000/genie), then create an account, log in or cho
 
 Dishes that Genie finds appear as a list under its reply, with an **Add** button on each. The list only holds dishes from that search. **Ask Genie** next to a menu dish opens the chat with that request typed in, ready to send.
 
-The brass tiffin beside the chat is a Three.js scene that follows the cart: one tier for each dish up to four, an open lid while the order is open, and a closed lid once it is placed. It loads after the page, stops drawing when nothing changes, and shows without animation when reduced motion is on. Browsers without a GPU get a still picture.
+The steel thali is a Three.js scene. On the home page it holds one katori for each cuisine in the chosen city. Scrolling the cuisine list, dragging the thali or tapping a katori brings that cuisine to the front, and a tap or drag also opens a card with a link to its restaurants. Beside the chat it follows the cart: one covered katori for each dish up to six, and one large cover once the order is placed.
+
+A still picture of the city's thali shows first, and the 3D scene replaces it after the page has loaded. The scene stops drawing when nothing changes and does not animate when reduced motion is on. Browsers without a GPU keep the still picture. After changing `src/thali-scene.ts` or a city's cuisines, render the pictures in `src/assets/thali/` again.
 
 Set at least three Groq API keys so Genie can switch when one fails. With fewer, chat still works and the server logs a warning at startup. With none, the rest of the app works and chat returns HTTP 503.
 
@@ -189,4 +191,5 @@ Dataset fields and source notes are in [data/README.md](data/README.md). The pla
 ## AI usage
 
 - Codex assisted with the initial project structure, documentation, catalogue, commerce and MCP implementation, and verification.
-- Claude Code assisted with the Genie agent, chat and account screens, the interface redesign and 3D tiffin, their checks and documentation.
+- Claude Code assisted with the Genie agent, chat and account screens, the interface redesign and 3D thali, their checks and documentation.
+- The cuisine photos and the food on the thali are AI-generated images, made with the image tool in Codex. They illustrate a cuisine and do not show a restaurant's actual dish.

@@ -1,5 +1,6 @@
 import { CartBar } from './cart'
 import { CityPicker, ListMessage, rated, Segments, useCity, useRestaurants } from './catalogue'
+import { CuisinePhoto } from './cuisine-photo'
 import { profileData } from './customer'
 import { Link, navigate, PageHeading, useLocation } from './router'
 
@@ -64,7 +65,9 @@ export function Browse() {
       </div>
       {cuisines.length > 0 && (
         <Segments legend="Cuisine" name="cuisine" value={cuisine} onChange={(value) => change('cuisine', value)}
-          options={[{ value: '', label: 'All cuisines' }, ...cuisines.map((name) => ({ value: name, label: name }))]} />
+          options={[{ value: '', label: 'All cuisines' }, ...cuisines.map((name) => ({
+            value: name, label: <><CuisinePhoto cuisine={name} sizes="28px" eager />{name}</>,
+          }))]} />
       )}
       {failed && <ListMessage text="Could not load restaurants." action="Retry" onAction={retry} />}
       {!failed && !local.length && <ListMessage text="Loading restaurants…" />}
@@ -77,12 +80,13 @@ export function Browse() {
         <ListMessage text="Nothing here matches those filters." action={filtered ? 'Clear filters' : undefined} onAction={clear} />
       )}
       <ul className="restaurant-rows">
-        {shown.map((restaurant) => (
+        {shown.map((restaurant, index) => (
           <li key={restaurant.id}>
             <Link className={restaurant.is_open ? 'restaurant-row' : 'restaurant-row is-closed'} to={`/restaurants/${restaurant.id}`}>
-              <span className="cuisine-tile" data-cuisine={restaurant.cuisine}>{restaurant.cuisine}</span>
+              <CuisinePhoto cuisine={restaurant.cuisine} sizes="124px" eager={index < 8} />
               <span className="restaurant-summary">
                 <strong>{restaurant.name}</strong>
+                <span>{restaurant.cuisine}</span>
                 <span>{rated(restaurant.rating)}</span>
                 <span className="hours">{restaurant.open_hours.replace('-', ' to ')}</span>
               </span>

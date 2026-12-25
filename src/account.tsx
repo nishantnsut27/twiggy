@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { cities, lastCity } from './catalogue'
+import { cities, lastCity, useCuisines } from './catalogue'
 import { allergens, diets, profileData } from './customer'
 import { Link, loginPath, navigate, PageHeading } from './router'
 import { problemText, request, setToken, type Profile } from './session'
-import { Tiffin } from './tiffin'
+import { Thali } from './thali'
 
 const newProfile = (): Profile => ({ city: lastCity() ?? 'Pune', diet: 'veg', allergens: [], budget: null, address: null })
 
@@ -91,6 +91,7 @@ export function SignIn({ creating, next }: { creating: boolean; next: string }) 
   const [password, setPassword] = useState('')
   const [profile, setProfile] = useState(newProfile)
   const [demoCity] = useState(() => newProfile().city)
+  const cuisines = useCuisines(demoCity).map(({ cuisine }) => cuisine)
   const signIn = async (path: string, body: unknown) => {
     setToken((await request<{ token: string }>(path, { method: 'POST', body })).token)
   }
@@ -104,8 +105,8 @@ export function SignIn({ creating, next }: { creating: boolean; next: string }) 
   return (
     <main className="account">
       <div className="account-stage">
-        <Tiffin tiers={3} sealed={false} busy={busy} />
-        <p>Say what you feel like. Genie packs it, you say yes.</p>
+        <Thali city={demoCity} cuisines={cuisines} busy={busy} />
+        <p>Say what you feel like. Genie finds it, you say yes.</p>
       </div>
       <section className="account-form" aria-labelledby="sign-in-heading">
         <PageHeading id="sign-in-heading" title={creating ? 'Create an account' : 'Log in'}>{creating ? 'Create your account' : 'Log in'}</PageHeading>
