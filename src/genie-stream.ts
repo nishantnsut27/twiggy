@@ -9,7 +9,7 @@ export type CartItem = {
   subtotal: number
 }
 export type Cart = { items: CartItem[]; total: number; order_budget?: number }
-export type Order = Cart & { id: string; status: string }
+export type Order = Cart & { id: string; status: string; city?: string; address?: string | null; placed_at?: string }
 export type ToolStep = {
   type: 'tool'
   id: string

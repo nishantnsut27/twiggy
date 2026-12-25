@@ -118,9 +118,13 @@ export function publicCheckout({ challenge: _challenge, ...checkout }: PendingCh
 }
 
 export async function readConversation(userId: string) {
+  // A cart or profile change outside the chat leaves the stored checkout unusable, so it is not offered again.
   const { rows: [conversation] } = await pool.query<{ pending_checkout: PendingCheckout | null; busy: boolean }>(
-    `SELECT pending_checkout, COALESCE(active_until > clock_timestamp(), false) AS busy
-     FROM genie_conversations WHERE user_id = $1`,
+    `SELECT CASE WHEN v.cart_version = p.cart_version THEN c.pending_checkout END AS pending_checkout,
+       COALESCE(c.active_until > clock_timestamp(), false) AS busy
+     FROM genie_conversations c JOIN profiles p ON p.user_id = c.user_id
+     LEFT JOIN checkout_previews v ON v.user_id = c.user_id AND v.id = (c.pending_checkout->>'confirmation_id')::uuid
+     WHERE c.user_id = $1`,
     [userId],
   )
   const { rows } = await pool.query<Turn>(

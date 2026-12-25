@@ -1,14 +1,12 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { cities } from './catalogue'
+import { cities, lastCity } from './catalogue'
+import { allergens, diets, profileData } from './customer'
+import { Link, loginPath, navigate, PageHeading } from './router'
 import { problemText, request, setToken, type Profile } from './session'
 import { Tiffin } from './tiffin'
 
-export const diets: Record<string, string> = { veg: 'Vegetarian', eggetarian: 'Eggetarian', jain: 'Jain', nonveg: 'Non-vegetarian' }
-export const allergens: Record<string, string> = {
-  dairy: 'Dairy', egg: 'Egg', gluten: 'Gluten', peanut: 'Peanut', shellfish: 'Shellfish', soy: 'Soy', tree_nut: 'Tree nuts',
-}
-const newProfile: Profile = { city: 'Pune', diet: 'veg', allergens: [], budget: null, address: null }
+const newProfile = (): Profile => ({ city: lastCity() ?? 'Pune', diet: 'veg', allergens: [], budget: null, address: null })
 
 function useSubmit(action: () => Promise<void>) {
   const [busy, setBusy] = useState(false)
@@ -51,7 +49,7 @@ function ProfileFields({ profile, onChange }: { profile: Profile; onChange: (pro
           </select>
         </Field>
         <Field label="Diet">
-          <select value={profile.diet} onChange={(event) => update({ diet: event.target.value })}>
+          <select value={profile.diet} onChange={(event) => update({ diet: event.target.value as Profile['diet'] })}>
             {Object.entries(diets).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </Field>
@@ -81,18 +79,25 @@ function ProfileFields({ profile, onChange }: { profile: Profile; onChange: (pro
 
 const cleaned = (profile: Profile) => ({ ...profile, address: profile.address?.trim() || null })
 
-export function SignIn({ reason }: { reason: string }) {
-  const [creating, setCreating] = useState(false)
+function reasonFor(next: string) {
+  if (next === '/genie') return 'Genie needs an account, so your cart and orders stay yours.'
+  if (next.startsWith('/restaurants/')) return 'You need an account to add dishes. You will come straight back to this menu.'
+  if (next.startsWith('/orders/')) return 'Log in to the account that placed this order.'
+  return 'Your cart, orders and allergies belong to your account.'
+}
+
+export function SignIn({ creating, next }: { creating: boolean; next: string }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [profile, setProfile] = useState(newProfile)
+  const [demoCity] = useState(() => newProfile().city)
   const signIn = async (path: string, body: unknown) => {
     setToken((await request<{ token: string }>(path, { method: 'POST', body })).token)
   }
   const account = useSubmit(() => creating
     ? signIn('/api/auth/signup', { email, password, profile: cleaned(profile) })
     : signIn('/api/auth/login', { email, password }))
-  const demo = useSubmit(() => signIn('/api/eval/token', { city: 'Pune', diet: 'veg', allergens: [] }))
+  const demo = useSubmit(() => signIn('/api/eval/token', { city: demoCity, diet: 'veg', allergens: [] }))
   const busy = account.busy || demo.busy
   const problem = account.problem || demo.problem
 
@@ -103,10 +108,10 @@ export function SignIn({ reason }: { reason: string }) {
         <p>Say what you feel like. Genie packs it, you say yes.</p>
       </div>
       <section className="account-form" aria-labelledby="sign-in-heading">
-        <h2 id="sign-in-heading">{creating ? 'Create your account' : 'Log in'}</h2>
-        <p className="account-note">{reason}</p>
+        <PageHeading id="sign-in-heading" title={creating ? 'Create an account' : 'Log in'}>{creating ? 'Create your account' : 'Log in'}</PageHeading>
+        <p className="account-note">{reasonFor(next)}</p>
         <div className="demo-account">
-          <p>Just looking? The demo account starts in Pune with a vegetarian diet. You can change both.</p>
+          <p>Just looking? The demo account starts in {demoCity} with a vegetarian diet. You can change both.</p>
           <button className="action-button" type="button" disabled={busy} onClick={() => void demo.submit()}>
             {demo.busy ? 'Starting…' : 'Try a demo account'}
           </button>
@@ -125,9 +130,9 @@ export function SignIn({ reason }: { reason: string }) {
             {account.busy ? 'Please wait…' : creating ? 'Create account' : 'Log in'}
           </button>
         </form>
-        <button className="text-button" type="button" disabled={busy} onClick={() => setCreating(!creating)}>
+        <Link className="text-link" to={loginPath(next, creating ? 'login' : 'signup')}>
           {creating ? 'I already have an account' : 'Create an account'}
-        </button>
+        </Link>
       </section>
     </main>
   )
@@ -150,14 +155,14 @@ export function ProfileScreen() {
 
   const { busy, problem, submit } = useSubmit(async () => {
     setSaved(false)
-    await request('/api/profile', { method: 'PATCH', body: cleaned(profile!) })
+    profileData.set(await request<Profile>('/api/profile', { method: 'PATCH', body: cleaned(profile!) }))
     setSaved(true)
   })
 
   return (
     <main className="account is-single">
       <section className="account-form" aria-labelledby="profile-heading">
-        <h2 id="profile-heading">Your profile</h2>
+        <PageHeading id="profile-heading" title="Your profile">Your profile</PageHeading>
         <p className="account-note">Diet and allergies apply to every search and cart change. Saving here is the only way to relax them.</p>
         {!profile && !loadProblem && <p role="status">Loading your profile…</p>}
         {loadProblem && (
@@ -174,7 +179,7 @@ export function ProfileScreen() {
             <p className="form-saved" role="status">{saved ? 'Profile saved.' : ''}</p>
           </form>
         )}
-        <button className="text-button" type="button" onClick={() => setToken(null)}>Log out</button>
+        <button className="text-button" type="button" onClick={() => { navigate('/'); setToken(null) }}>Log out</button>
       </section>
     </main>
   )

@@ -221,7 +221,9 @@ async function verifyConsent(f) {
   await unplaced()
 
   const stale = await previewCart(token)
+  assert.equal((await conversation(token)).pending_checkout.confirmation_id, stale.checkout.confirmation_id)
   await fill(token, f.dish)
+  assert.equal((await conversation(token)).pending_checkout, null)
   assert.match((await say(token, 'Yes', [], yes(stale))).text, /changed after that preview/)
   const closing = await previewCart(token)
   await db.query('UPDATE restaurants SET is_open = false WHERE id = $1', [f.dish.restaurant_id])

@@ -45,6 +45,25 @@ const track = (token, id, status = 200, code) => request('GET', '/api/orders/' +
 const cancel = (token, id, status = 200, code) => request('POST', '/api/orders/' + id + '/cancel', { token, status, code })
 const setPrice = (dish, price) => db.query('UPDATE dishes SET price = $1 WHERE id = $2', [price, dish.id])
 
+async function verifyPages(page) {
+  const load = (path, options) => fetch(base + path, { signal: AbortSignal.timeout(10_000), ...options })
+  for (const path of ['/restaurants?city=Pune&cuisine=Chinese', '/restaurants/R001', '/genie', '/orders/' + randomUUID(), '/login?next=%2Fgenie', '/unknown']) {
+    const refreshed = await load(path)
+    assert.equal(refreshed.status, 200, path)
+    assert.equal(await refreshed.text(), page, path)
+  }
+  const asset = /src="(\/assets\/[^"]+\.js)"/.exec(page)[1]
+  assert.equal((await load(asset)).status, 200)
+  for (const path of ['/assets/missing.js', '/assets/missing', '/favicon.ico', '/mcp/unknown']) {
+    assert.equal((await load(path)).status, 404, path)
+  }
+  assert.equal((await load('/genie', { method: 'POST' })).status, 404)
+  assert.equal((await load('/mcp')).status, 401)
+  await request('GET', '/api/unknown', { status: 404, code: 'not_found' })
+  await request('POST', '/api/restaurants/R001/unknown', { status: 404, code: 'not_found' })
+  console.log('Page addresses refresh, and unknown API paths, files and MCP paths stay 404.')
+}
+
 async function verifyCatalogue() {
   const { rows: [counts] } = await db.query(
     `SELECT (SELECT count(*)::int FROM restaurants) AS restaurants,
@@ -67,7 +86,9 @@ async function verifyCatalogue() {
   await request('GET', '/api/restaurants/R999/menu', { status: 404 })
   const entry = await fetch(base, { signal: AbortSignal.timeout(10_000) })
   assert.equal(entry.status, 200)
-  assert.match(await entry.text(), /Twiggy · Catalogue/)
+  const page = await entry.text()
+  assert.match(page, /<title>Twiggy · Order food with Genie<\/title>/)
+  await verifyPages(page)
   console.log('Seed, repeatable migrations and Phase 1 catalogue regressions passed.')
 }
 

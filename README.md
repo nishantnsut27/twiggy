@@ -20,7 +20,18 @@ npm run build
 npm start
 ```
 
-Open [the local catalogue](http://localhost:3000). Select a city, choose a restaurant and filter the menu by dietary type. The seed validates the input before writing and can be repeated without duplicating existing records.
+Open [Twiggy](http://localhost:3000). Every page has its own address, so it can be refreshed, shared and reached with Back.
+
+| Address | Page |
+|---|---|
+| `/` | Ask Genie, or pick a cuisine in your city |
+| `/restaurants?city=Pune&cuisine=Chinese&open=1&q=grill&sort=rating` | Browse. Each filter is optional. |
+| `/restaurants/R001?type=veg` | One restaurant. Sizes are grouped under each dish, and dishes that conflict with the signed-in profile are marked. |
+| `/genie` | Chat and cart |
+| `/orders/:id` | Follow or cancel one order |
+| `/profile`, `/login`, `/signup` | Account. `?next=` returns to a page on this site after login. |
+
+The server sends the React app for page addresses. Unknown `/api` paths return a JSON 404, and missing files return 404. The seed validates the input before writing and can be repeated without duplicating existing records.
 
 - `GET /api/restaurants?city=Pune` lists restaurants in Pune. Omit the query for all restaurants.
 - `GET /api/restaurants/R001/menu?veg_type=veg` lists vegetarian dishes at R001. Supported values are `veg`, `egg` and `nonveg`. Omit the filter for the full menu.
@@ -28,11 +39,11 @@ Open [the local catalogue](http://localhost:3000). Select a city, choose a resta
 
 ## Genie chat
 
-Open [Genie](http://localhost:3000/#genie), then create an account, log in or choose **Try a demo account**. Ask for food in English or Hinglish. The chat shows each tool call with its arguments, result and duration. The cart panel follows the tool responses.
+Open [Genie](http://localhost:3000/genie), then create an account, log in or choose **Try a demo account**. Ask for food in English or Hinglish. Each tool call appears as a short summary that opens to its arguments, result and duration. The cart panel follows the tool responses and has its own quantity and remove controls. Editing the cart closes an open checkout, because the server no longer accepts its confirmation.
 
-When Genie names dishes from a search, each one appears as a card with an **Add** button. **Ask Genie** next to a catalogue dish opens the chat with that request typed in, ready to send.
+Dishes that Genie finds appear as a list under its reply, with an **Add** button on each. The list only holds dishes from that search. **Ask Genie** next to a menu dish opens the chat with that request typed in, ready to send.
 
-The brass tiffin beside the chat is a Three.js scene of the real cart: one tier for each dish up to four, an open lid while the order is open, and a closed lid once it is placed. It loads after the page, stops drawing when nothing changes, and shows without animation when reduced motion is on. Browsers without a GPU get a still picture.
+The brass tiffin beside the chat is a Three.js scene that follows the cart: one tier for each dish up to four, an open lid while the order is open, and a closed lid once it is placed. It loads after the page, stops drawing when nothing changes, and shows without animation when reduced motion is on. Browsers without a GPU get a still picture.
 
 Genie needs at least one Groq API key. Without one, the rest of the app works and chat returns HTTP 503.
 

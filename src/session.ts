@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from 'react'
+import type { Diet } from '../backend/profiles'
 
 const storageKey = 'twiggy-token'
 const listeners = new Set<() => void>()
 
 export type Profile = {
   city: string
-  diet: string
+  diet: Diet
   allergens: string[]
   budget: number | null
   address: string | null
@@ -21,11 +22,13 @@ export function setToken(token: string | null) {
   listeners.forEach((notify) => notify())
 }
 
+export function onTokenChange(listener: () => void) {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
 export function useToken() {
-  return useSyncExternalStore((notify) => {
-    listeners.add(notify)
-    return () => listeners.delete(notify)
-  }, getToken)
+  return useSyncExternalStore(onTokenChange, getToken)
 }
 
 export class RequestError extends Error {

@@ -32,8 +32,16 @@ app.get('/api/restaurants/:id/menu', async (req, res) => {
   }
 })
 app.use('/api', commerceApi)
+app.use('/api', (_req, res) => {
+  res.status(404).json({ code: 'not_found', error: 'Not found.' })
+})
 app.use('/mcp', mcp)
 app.use(express.static(resolve('dist')))
+// Page addresses belong to the React app. Anything that names a file, or sits under /mcp, stays a 404.
+app.get('/{*page}', (req, res, next) => {
+  if (/^\/(?:mcp|assets)(?:\/|$)/i.test(req.path) || /\.[^/]*$/.test(req.path)) return next()
+  res.sendFile(resolve('dist/index.html'), { cacheControl: false, headers: { 'Cache-Control': 'no-cache' } })
+})
 app.use(((error, _req, res, _next) => {
   console.error(error.message)
   res.status(500).json({ error: 'Catalogue temporarily unavailable.' })
