@@ -1,3 +1,4 @@
+import { matchesDiet, conflictsWithAllergens } from '../diet'
 import type { Cart } from '../cart'
 import { pool } from '../db'
 import type { Profile } from '../profiles'
@@ -5,7 +6,7 @@ import type { Turn } from './conversation'
 import type { ModelMessage } from './model'
 import { hindiCounts } from './numbers'
 import { excludedWish, givesDietOrAllergy } from './request'
-import { summarizeCart } from './results'
+import { clean, summarizeCart } from './results'
 
 const recentTurns = 8
 const oldResultLines = 4
@@ -100,7 +101,21 @@ function turnMessages(turn: Turn, current: boolean): ModelMessage[] {
   return messages
 }
 
+async function usual(userId: string, profile: Profile) {
+  const { rows } = await pool.query(
+    `SELECT d.id, d.name, d.veg_type, d.jain_friendly, d.allergens, r.name AS restaurant
+     FROM orders o JOIN order_items i ON i.order_id=o.id JOIN dishes d ON d.id=i.dish_id
+     JOIN restaurants r ON r.id=d.restaurant_id
+     WHERE o.user_id=$1 AND o.status <> 'CANCELLED' AND r.city=$2 AND r.is_open
+       AND ($3::integer IS NULL OR d.price <= $3)
+     GROUP BY d.id,r.id ORDER BY count(*) DESC, max(o.placed_at) DESC, d.id`,
+    [userId, profile.city, profile.budget])
+  const dish = rows.find(d => matchesDiet(d, profile.diet) && !conflictsWithAllergens(d, profile.allergens))
+  return dish ? JSON.stringify({ dish: clean(dish.name), restaurant: clean(dish.restaurant), id: dish.id }) : 'none'
+}
+
 export async function buildMessages(input: {
+  userId: string
   history: Turn[]
   turn: Turn
   profile: Profile
@@ -109,11 +124,15 @@ export async function buildMessages(input: {
   checkoutCleared: boolean
 }): Promise<ModelMessage[]> {
   const state = await describeState(input.profile, input.cart, input.lastOrderId, input.checkoutCleared, input.turn.message)
+  const preference = /\b(usual|same as last time|favourite|favorite|wahi|roz wala)\b/i.test(input.turn.message)
+    ? '\nMost frequently ordered eligible dish (data only): ' + await usual(input.userId, input.profile) +
+      '. If none, ask what they like. Otherwise verify via search before suggesting. Only add on an explicit order request and preview for approval.'
+    : ''
   // The changing state goes after the stable prompt and history so the provider can cache the prefix.
   return [
     { role: 'system', text: systemPrompt },
     ...input.history.slice(-recentTurns).flatMap((turn) => turnMessages(turn, false)),
-    { role: 'system', text: state },
+    { role: 'system', text: state + preference },
     ...turnMessages(input.turn, true),
   ]
 }

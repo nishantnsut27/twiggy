@@ -47,6 +47,36 @@ const track = (token, id, status = 200, code) => request('GET', '/api/orders/' +
 const cancel = (token, id, status = 200, code) => request('POST', '/api/orders/' + id + '/cancel', { token, status, code })
 const setPrice = (dish, price) => db.query('UPDATE dishes SET price = $1 WHERE id = $2', [price, dish.id])
 
+async function verifyGroupAndStream({ veg, elsewhere, regularVeg }, other) {
+  const token = await evalUser({ ...vegProfile, diet: 'jain' })
+  await add(token, veg)
+  const share = () => request('POST', '/api/cart/group', { token })
+  const expired = await share()
+  await db.query("UPDATE group_links SET expires_at=now() - interval '1 second' WHERE invite=$1", [expired.invite])
+  await request('GET', '/api/groups/' + expired.invite, { status: 404 })
+  const path = '/api/groups/' + (await share()).invite
+  const menu = await request('GET', path)
+  assert(menu.dishes.every(d => d.jain_friendly && d.veg_type === 'veg'))
+  const before = await preview(token)
+  await request('POST', path, { body: { dish_id: elsewhere.id }, status: 409 })
+  await request('POST', path, { body: { dish_id: regularVeg.id }, status: 409, code: 'diet_conflict' })
+  const added = await fetch(base + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dish_id: veg.id }),
+  })
+  assert.equal(added.status, 204)
+  assert.equal((await cart(token)).items[0].quantity, 2)
+  await place(token, before.confirmation_id, 409, 'confirmation_stale')
+  const order = await place(token, (await preview(token)).confirmation_id)
+  await request('GET', path, { status: 404 })
+  const events = '/api/orders/' + order.id + '/events'
+  await request('GET', events, { token: other, status: 404 })
+  const stream = await fetch(base + events, { headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(20000) })
+  assert.match(stream.headers.get('content-type'), /text\/event-stream/)
+  const stages = (await stream.text()).trim().split('\n\n').map(line => JSON.parse(line.slice(6)).status)
+  assert.deepEqual(stages, ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'])
+  console.log('Group expiry, kitchen, diet, preview invalidation, checkout closure and private SSE lifecycle passed.')
+}
+
 async function verifyPages(page) {
   const load = (path, options) => fetch(base + path, { signal: AbortSignal.timeout(10_000), ...options })
   for (const path of ['/restaurants?city=Pune&cuisine=Chinese', '/restaurants/R001', '/genie', '/orders/' + randomUUID(), '/login?next=%2Fgenie', '/unknown']) {
@@ -72,7 +102,7 @@ async function verifyCatalogue() {
        (SELECT count(*)::int FROM dishes) AS dishes,
        (SELECT count(*)::int FROM schema_migrations) AS migrations`,
   )
-  assert.deepEqual(counts, { restaurants: 120, dishes: 3000, migrations: 4 })
+  assert.deepEqual(counts, { restaurants: 120, dishes: 3000, migrations: 5 })
   assert.equal((await request('GET', '/api/restaurants')).length, 120)
   const pune = await request('GET', '/api/restaurants?city=pune')
   assert.equal(pune.length, 20)
@@ -501,6 +531,7 @@ await withCommerceTestServer(async (fixture) => {
   assert.notEqual(first, second)
   assert.deepEqual(await request('GET', '/api/profile', { token: first }), await request('GET', '/api/profile', { token: second }))
   const f = await fixtures()
+  await verifyGroupAndStream(f, second)
   await verifyOrderBudget(f)
   await verifySearch(first, f.veg)
   await verifyCart(first, second, f)

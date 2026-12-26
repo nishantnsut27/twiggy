@@ -7,6 +7,7 @@ import {
   streamMessage, type Cart, type Checkout, type Conversation, type GenieEvent, type Order, type PendingCheckout,
   type Step, type ToolStep, type Turn,
 } from './genie-stream'
+import { GroupLink, Voice } from './genie-extras'
 import { suggestions } from './home'
 import { newerOrder, OrderCard } from './order'
 import { Link, PageHeading } from './router'
@@ -305,7 +306,8 @@ function useNarrow() {
   }, () => matchMedia(query).matches)
 }
 
-function CartContents({ cart, busy, saving, problem, onChange, onCheckout }: {
+function CartContents({ refresh, cart, busy, saving, problem, onChange, onCheckout }: {
+  refresh: () => void
   cart: Cart
   busy: boolean
   saving: boolean
@@ -316,6 +318,7 @@ function CartContents({ cart, busy, saving, problem, onChange, onCheckout }: {
   return (
     <>
       <div className="cart-scroll" tabIndex={0} role="region" aria-label="Cart items">
+        <GroupLink refresh={refresh} />
         <CartLines cart={cart} busy={busy || saving} onChange={onChange} />
       </div>
       <div className="cart-summary">
@@ -427,7 +430,12 @@ export function Genie({ opening, onOpened }: { opening?: Opening; onOpened: () =
   }
 
   const contents = cart && filled && (
-    <CartContents cart={cart} busy={busy || phase !== 'ready'} saving={saving} problem={cartProblem} onChange={(next) => void changeCart(next)}
+    <CartContents refresh={async () => {
+      if (busy || saving) return
+      const previous = cartData.current()
+      await cartData.load()
+      if (JSON.stringify(previous) !== JSON.stringify(cartData.current())) genie.closeCheckout()
+    }} cart={cart} busy={busy || phase !== 'ready'} saving={saving} problem={cartProblem} onChange={(next) => void changeCart(next)}
       onCheckout={() => begin(() => void genie.say('Check out'))} />
   )
 
@@ -493,6 +501,10 @@ export function Genie({ opening, onOpened }: { opening?: Opening; onOpened: () =
         </div>
         <div className="chat-foot">
           {narrow && contents && <CartSheet cart={cart}>{contents}</CartSheet>}
+          <div className="voice-options">
+            <Voice reply={genie.announcement} disabled={busy || phase !== 'ready'}
+              dictate={text => { setDraft(text); input.current?.focus() }} />
+          </div>
           <form className="composer" onSubmit={submit}>
             <label className="sr-only" htmlFor="genie-message">Message Genie</label>
             <textarea id="genie-message" ref={input} rows={1} maxLength={1000} placeholder="Ask Genie for a dish"
@@ -504,7 +516,7 @@ export function Genie({ opening, onOpened }: { opening?: Opening; onOpened: () =
         </div>
         {empty && (
           <div className="suggestions">
-            {suggestions.map((text) => (
+            {suggestions().map((text) => (
               <button key={text} className="action-button" type="button" onClick={() => begin(() => void genie.say(text))}>{text}</button>
             ))}
           </div>

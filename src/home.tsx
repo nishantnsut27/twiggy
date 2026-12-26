@@ -5,7 +5,12 @@ import { CuisinePhoto } from './cuisine-photo'
 import { Link, PageHeading } from './router'
 import { Thali, whenQuiet } from './thali'
 
-export const suggestions = ['Something spicy under ₹300', 'Paneer for two', 'Kuch halka khana, jaldi chahiye']
+export function suggestions() {
+  const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', hourCycle: 'h23' }).format(new Date()))
+  const meal = hour < 5 ? 'Quick late-night snack' : hour < 11 ? 'Light breakfast' :
+    hour < 16 ? 'Spicy lunch' : hour < 19 ? 'Quick evening snack' : 'Mild dinner'
+  return ['Suggest a ' + meal.toLowerCase(), 'Something spicy under ₹300', 'Paneer for two', 'Kuch halka khana, jaldi chahiye']
+}
 
 const phone = '(max-width: 760px)'
 const openText = ({ open, all }: { open: number; all: number }) => open === all ? `${open} open now` : `${open} of ${all} open now`
@@ -123,7 +128,7 @@ export function Home({ onAsk }: { onAsk: (message: string) => void }) {
             </div>
           </form>
           <div className="suggestions">
-            {suggestions.map((text) => <button key={text} className="action-button" type="button" onClick={() => onAsk(text)}>{text}</button>)}
+            {suggestions().map((text) => <button key={text} className="action-button" type="button" onClick={() => onAsk(text)}>{text}</button>)}
           </div>
         </section>
         <div className="home-vessel">

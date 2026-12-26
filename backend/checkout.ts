@@ -121,6 +121,7 @@ async function placeConfirmedCart(client: PoolClient, userId: string, id: string
      )`,
     [order.id, JSON.stringify(cart.items)],
   )
+  await client.query('DELETE FROM group_links WHERE owner = $1', [userId])
   await client.query('DELETE FROM cart_items WHERE user_id = $1', [userId])
   await client.query('UPDATE profiles SET order_budget = NULL, cart_version = cart_version + 1 WHERE user_id = $1', [userId])
   return { ...order, items: cart.items, total: cart.total }

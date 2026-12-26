@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { ProfileScreen, SignIn } from './account'
 import { Browse } from './browse'
 import { Genie, type Opening } from './genie'
+import { GuestMenu } from './genie-extras'
 import { Home } from './home'
 import { NotFound } from './not-found'
 import { OrderPage } from './order'
@@ -41,6 +42,9 @@ function App() {
       case 'login':
       case 'signup':
         return token ? <Redirect to={next} /> : <SignIn key={route.name} creating={route.name === 'signup'} next={next} />
+    }
+    if (route.name === 'genie' && location.hash.startsWith('#group=')) {
+      return <GuestMenu invite={location.hash.slice(7)} />
     }
     if (!token) return <Redirect to={loginPath(address)} />
     switch (route.name) {

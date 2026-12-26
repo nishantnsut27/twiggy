@@ -4,12 +4,12 @@ import { ListMessage } from './catalogue'
 import type { Order } from './genie-stream'
 import { NotFound } from './not-found'
 import { Link, PageHeading } from './router'
-import { problemText, request, RequestError, wait } from './session'
+import { problemText, send, request, RequestError, wait } from './session'
 import { Thali } from './thali'
 
 const orderStages = { PLACED: 'Placed', ACCEPTED: 'Accepted', PREPARING: 'Preparing', OUT_FOR_DELIVERY: 'On the way', DELIVERED: 'Delivered' }
 
-// A poll that was already on its way must not undo a cancellation.
+// A status update that was already on its way must not undo a cancellation.
 export const newerOrder = (current: Order, next: Order) => current.status === 'CANCELLED' ? current : next
 
 export function OrderCard({ order, linked = true, onChange }: { order: Order; linked?: boolean; onChange: (order: Order) => void }) {
@@ -24,6 +24,24 @@ export function OrderCard({ order, linked = true, onChange }: { order: Order; li
     if (finished) return
     const controller = new AbortController()
     async function follow() {
+      try {
+        const stream = await send(path + '/events', { signal: controller.signal })
+        const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader()
+        let buffer = ''
+        while (!controller.signal.aborted) {
+          const { value, done } = await reader.read()
+          if (done) break
+          const frames = (buffer + value).split('\n\n')
+          buffer = frames.pop()!
+          for (const frame of frames) {
+            const next = JSON.parse(frame.slice(6)) as Order
+            report.current(next)
+            if (['CANCELLED', 'DELIVERED'].includes(next.status)) return
+          }
+        }
+      } catch {
+        // Fall back to individual reads if the proxy drops the event stream.
+      }
       while (!controller.signal.aborted) {
         try {
           report.current(await request<Order>(path, { signal: controller.signal }))

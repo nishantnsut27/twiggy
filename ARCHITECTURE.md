@@ -285,7 +285,7 @@ Results are in the [README](README.md#evaluation).
 | Genie calls `/mcp` over HTTP inside its own process | A few milliseconds for each call | One tested path for every assistant |
 | A short list of accepted yes forms | "Ok" gets asked again | Safer than guessing about money |
 | No agent framework | The loop is our own code | Every step can be read, tested and explained |
-| Order status by polling | Updates arrive about two seconds late | Works through the proxy without a second open connection |
+| Order status via authenticated SSE | One short stream per active card | Reuses the owner-scoped simulator with polling on disconnect |
 | Rate limits in memory | A restart clears them, and they fit one server process only | Enough for one free instance |
 | Groq's free plan | A daily message limit, shared by all visitors | No cost. The spare model and the wait message soften it |
 

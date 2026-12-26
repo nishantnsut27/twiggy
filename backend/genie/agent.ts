@@ -134,6 +134,7 @@ class TurnRunner {
     const { started: { turn, history, pending }, model } = this.input
     const available = [...(await this.tools.list()).filter(({ name }) => name !== 'place_order'), restrictProfile]
     const messages = await buildMessages({
+      userId: this.input.userId,
       history, turn, profile: this.profile, cart: this.cart, lastOrderId: this.lastOrderId, checkoutCleared: Boolean(pending),
     })
 

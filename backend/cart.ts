@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg'
 import { pool } from './db'
 import { conflictsWithAllergens, matchesDiet, type DietaryDish } from './diet'
-import { ApiError, badInput, integer, record } from './http'
+import { ApiError, uuid, badInput, integer, record } from './http'
 import { loadProfile, type Profile } from './profiles'
 import { transaction } from './transaction'
 
@@ -94,6 +94,9 @@ export function validateCart(lines: CartLine[], profile: Profile, requireOpen = 
 }
 
 async function advanceCartVersion(client: PoolClient, userId: string) {
+  await client.query(`DELETE FROM group_links g WHERE owner=$1 AND NOT EXISTS (
+    SELECT 1 FROM cart_items c JOIN dishes d ON d.id=c.dish_id
+    WHERE c.user_id=$1 AND d.restaurant_id=g.restaurant_id)`, [userId])
   await client.query('UPDATE profiles SET cart_version = cart_version + 1 WHERE user_id = $1', [userId])
 }
 
@@ -120,15 +123,24 @@ export async function setOrderBudget(userId: string, value: unknown) {
   })
 }
 
-type AddOptions = { budget?: unknown; replace?: unknown }
+type AddOptions = { invite?: string; budget?: unknown; replace?: unknown }
 
-async function writeCartItem(userId: string, rawDishId: unknown, rawQuantity: unknown, add: boolean, { budget: rawBudget, replace }: AddOptions = {}) {
+async function writeCartItem(userId: string, rawDishId: unknown, rawQuantity: unknown, add: boolean, { budget: rawBudget, replace, invite }: AddOptions = {}) {
   const id = dishId(rawDishId)
   const quantity = integer(rawQuantity, 'Quantity', 1)
   const budget = rawBudget === undefined ? undefined : integer(rawBudget, 'Order budget')
   if (replace !== undefined && typeof replace !== 'boolean') badInput('Replace must be true or false.')
   return transaction(async (client) => {
     const profile = await loadProfile(client, userId, true)
+    if (invite) {
+      const result = await client.query(
+        `SELECT 1 FROM group_links g JOIN dishes d ON d.restaurant_id = g.restaurant_id
+         JOIN restaurants r ON r.id = g.restaurant_id
+         WHERE g.owner=$1 AND g.invite=$2 AND d.id=$3 AND g.expires_at > clock_timestamp()
+           AND r.is_open AND EXISTS (SELECT 1 FROM cart_items WHERE user_id=$1)
+         FOR UPDATE OF g`, [userId, uuid(invite, 'Invite'), id])
+      if (!result.rowCount) throw new ApiError(409, 'invite_closed', 'This group or dish is unavailable.')
+    }
     if (replace) {
       await client.query(
         `DELETE FROM cart_items c USING dishes d WHERE c.user_id = $1 AND d.id = c.dish_id
@@ -155,7 +167,7 @@ async function writeCartItem(userId: string, rawDishId: unknown, rawQuantity: un
     }
 
     const lines = await readCart(client, userId, true)
-    validateCart(lines, profile)
+    validateCart(lines, profile, Boolean(invite))
     const cart = enforceOrderBudget(summarizeCart(lines, { ...profile, order_budget: budget ?? profile.order_budget }))
     if (budget !== undefined && budget !== profile.order_budget) {
       await saveOrderBudget(client, userId, budget)

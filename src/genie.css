@@ -292,3 +292,13 @@
   .genie { transition: none }
   .thinking span, .tool-running .tool-mark { animation: none }
 }
+
+.voice-options { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-block: .35rem; font-size: .92rem }
+.voice-options select, .group-link input { color: inherit; background: transparent; border: 1px solid var(--muted); border-radius: .45rem; padding: .25rem; font: inherit }
+.voice-options [aria-pressed=true] { text-decoration: underline }
+.group-link { padding-block: .4rem; font-size: .95rem }
+.group-link input { width: 100% }
+.group-link span { margin-inline-start: .5rem }
+.guest-menu { max-width: 44rem; margin: 2rem auto; padding: 1rem }
+.guest-menu article { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding-block: 1rem; border-bottom: 1px solid var(--muted) }
+.guest-menu [role=status] { position: sticky; top: 0; background: var(--paper, white); padding-block: .5rem }

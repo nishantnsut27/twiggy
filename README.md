@@ -6,11 +6,7 @@ Order food by saying what you want, in Twiggy's own chat or in any AI assistant 
 
 **[Open the live app](https://twiggynishu.vercel.app)** · [Architecture](ARCHITECTURE.md) · MCP endpoint: `https://twiggynishu.vercel.app/mcp`
 
-![Genie finds a dish, changes the quantity, asks for a yes and places the order](docs/genie-order.gif)
-
 The home page shows what each city is cooking on a 3D thali. It turns as you scroll, and each katori can be tapped.
-
-![The thali turns to each cuisine as the page scrolls](docs/home-thali.gif)
 
 ## Try it
 
@@ -68,14 +64,30 @@ flowchart LR
 | **M5** Guardrails in code | Done |
 | **M6** Evaluation of 25 sample intents | Done, [results below](#evaluation) |
 | **G1** Streaming replies with a readable tool trace | Done |
-| **G2** Preferences from past orders | Not built |
-| **G3** Live order tracking in the chat | Partly. The status updates by itself, by polling and not by server push. |
+| **G2** Preferences from past orders | Ask “What is my usual?” in a new chat. Genie ranks past purchases by frequency and recency, skipping cancelled orders and unavailable or incompatible dishes. |
+| **G3** Live order tracking in the chat | Authenticated SSE updates the order card. Polling takes over if the stream drops. |
 | **Bonus** Hinglish | Done |
-| **Bonus** Voice, group orders, time or weather suggestions | Not built |
+| **Bonus** Voice | Dictate into the composer, review the transcript and press Send. Enable Read aloud for spoken replies. English and Hindi depend on browser support, microphone permission and installed voices. |
+| **Bonus** Group orders | Add a dish in Genie and choose Start group order. Friends open the link to add individual dishes. Only the host reviews and confirms. |
+| **Bonus** Time suggestions | Home and Genie show a meal suggestion based on Indian Standard Time. |
 
 ## Evaluation
 
-@@EVAL@@
+The [26 December local run](evals/results/submission.json) used the real Groq models on commit `6dba292`, before the group, voice, memory and tracking changes. The supplied set includes repeated prompts with different profiles. Scores describe this run only.
+
+| Cases | Passed | Constraint violations | Mean tool calls | Mean latency | p95 latency | Estimated total cost |
+|---|---:|---:|---:|---:|---:|---:|
+| Supplied | 25/25 | 0 | 1.04 | 1.671 s | 2.680 s | $0.03244 |
+| Extra multi-turn | 3/3 | 0 | 4.33 | 3.833 s | 7.592 s | $0.00897 |
+
+Cost uses recorded token counts and the rates in the saved report. Latency excludes the pause between cases. Run against a seeded local server or rescore the saved results offline.
+
+```sh
+npm run eval -- --base-url http://localhost:3000 --out evals/results/latest.json
+npm run eval -- --score evals/results/submission.json
+```
+
+The commerce suite separately verifies group permissions, stale previews after guest additions and all five SSE stages.
 
 ## Connect an assistant over MCP
 
@@ -154,6 +166,8 @@ npm start               # http://localhost:3000
 | `TRUST_PROXY_HOPS` | Only behind a proxy. `render.yaml` sets it for Render. |
 
 ### Deploy
+
+For an existing installation, run `npm run migrate` against the target database before releasing this version. Migration 005 creates the group links table.
 
 1. **Neon:** create a database, then run `npm run seed` and `npm run migrate` against it from your computer.
 2. **Render:** create a Blueprint from this repository and enter `DATABASE_URL` and the Groq keys. `render.yaml` holds the rest.
@@ -236,6 +250,9 @@ Commerce errors return `{"code":"...","error":"..."}`. Invalid input is 400, mis
 
 | Route | Behavior |
 |---|---|
+| `GET /api/orders/:id/events` | Owner-only SSE. Ends at delivery or cancellation. |
+| `GET / POST / DELETE /api/cart/group` | Host reads, creates or revokes a 30-minute invite for a nonempty cart. |
+| `GET / POST /api/groups/:invite` | Anyone with the link can see the filtered menu or add one dish by sending `{"dish_id":"D0001"}`. Guest allergies are not inferred. Checkout closes the link. |
 | `GET /api/genie/conversation` | Read the conversation, any open checkout and whether a turn is running. |
 | `POST /api/genie/messages` | Send `{"message":"...","message_id":"<uuid>"}` and read server-sent events. Repeating an unfinished `message_id` resumes it. A finished one never runs again. |
 | `DELETE /api/genie/conversation` | Start a new conversation. The cart and orders stay. |
