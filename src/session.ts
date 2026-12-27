@@ -39,13 +39,15 @@ export class RequestError extends Error {
 
 export async function send(path: string, options: { method?: string; body?: unknown; signal?: AbortSignal } = {}) {
   const token = getToken()
+  const { body } = options
+  const binary = body instanceof Blob
   const response = await fetch(path, {
     method: options.method,
     headers: {
       ...(token && { Authorization: 'Bearer ' + token }),
-      ...(options.body !== undefined && { 'Content-Type': 'application/json' }),
+      ...(!binary && body !== undefined && { 'Content-Type': 'application/json' }),
     },
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    body: binary ? body : JSON.stringify(body),
     signal: options.signal,
   })
   if (response.ok) return response

@@ -67,9 +67,17 @@ flowchart LR
 | **G2** Preferences from past orders | Ask “What is my usual?” in a new chat. Genie ranks past purchases by frequency and recency, skipping cancelled orders and unavailable or incompatible dishes. |
 | **G3** Live order tracking in the chat | Authenticated SSE updates the order card. Polling takes over if the stream drops. |
 | **Bonus** Hinglish | Done |
-| **Bonus** Voice | Dictate into the composer, review the transcript and press Send. Enable Read aloud for spoken replies. English and Hindi depend on browser support, microphone permission and installed voices. |
+| **Bonus** Voice | Choose English or Hindi / Hinglish and tap **Dictate**. Pause for three seconds or tap **Done**. Review the draft before pressing **Send**. Turn on **Read aloud** to choose and preview a voice. |
 | **Bonus** Group orders | Add a dish in Genie and choose Start group order. Friends open the link to add individual dishes. Only the host reviews and confirms. |
 | **Bonus** Time suggestions | Home and Genie show a meal suggestion based on Indian Standard Time. |
+
+### Voice input and playback
+
+Use HTTPS or localhost and allow microphone access. The meter reflects microphone input. Once speech is detected, three seconds of quiet or the 30-second recording limit starts transcription. Speak again during the countdown to continue. **Done** starts transcription manually, including when metering is unavailable. **Cancel** before transcription discards the clip locally.
+
+Twiggy sends clips through its authenticated API to [Groq Whisper](https://console.groq.com/docs/speech-to-text) using the existing server keys. Twiggy keeps audio in memory for the request and saves no audio files. [Groq usage limits](https://console.groq.com/docs/rate-limits) apply. Browser dictation is available on supported devices if the recording API or transcription service is unavailable and uses its own speech timing.
+
+Read aloud uses the browser's speech engine. Preview voices to find the best fit for your device. Some voices and browser dictation services require a network connection. When a Hindi voice is missing, [hinglishify](https://github.com/Ujjwal-08/hinglishify) converts Hindi to Latin script for playback using an English voice, preferring Indian English. Always check quantities, budget and allergies in the draft.
 
 ## Evaluation
 

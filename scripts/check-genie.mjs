@@ -9,6 +9,8 @@ import { groqConfig } from '../backend/genie/groq.ts'
 import { createLimiter } from '../backend/limits.ts'
 import { withCommerceTestServer } from './commerce-test-server.mjs'
 import { startFakeGroq } from './fake-groq.mjs'
+import { spokenText } from '../src/pronunciation.ts'
+import { speechDetector } from '../src/mic-level.ts'
 
 const keys = ['test-key-one', 'test-key-two', 'test-key-three']
 const mainModel = 'openai/gpt-oss-120b'
@@ -564,6 +566,65 @@ async function verifySecrets(log) {
   console.log('Confirmation IDs, challenges, bearer tokens and provider keys stay out of model context, trace and logs.')
 }
 
+function verifyPause() {
+  const sample = speechDetector()
+  for (let t = 0; t <= 5000; t += 50) {
+    const silent = sample(t === 1000 ? 0.12 : 0.002, t)
+    assert.equal(silent.heard, false)
+    assert.equal(silent.finished, false)
+  }
+  for (let t = 5050; t <= 5550; t += 50) sample(0.055, t)
+  assert.equal(sample(0.001, 6200).remaining, 3)
+  assert.equal(sample(0.001, 8400).finished, false)
+  for (let t = 8450; t <= 8800; t += 50) assert.equal(sample(0.05, t).finished, false)
+  assert.equal(sample(0.001, 11799).finished, false)
+  assert.equal(sample(0.001, 11800).finished, true)
+  console.log('Initial silence and clicks ignored. Speech resets the three-second pause.')
+}
+
+function verifyPronunciation() {
+  assert.equal(spokenText('Do you want idli sambar?', 'en-IN'), 'Do you want iddly saambaar?')
+  assert.equal(spokenText('दो मसाला डोसा और तीन इडली।', 'en-IN'), 'dough masala dosa aur teen iddly.')
+  assert.equal(spokenText('Do masala dosa aur teen idli', 'hi-IN'), 'दो मसाला डोसा और तीन इडली')
+  assert.equal(spokenText('2 × Chole Bhature, ₹१,२००', 'hi-IN'), '2 छोले भटूरे, 1200 रुपये')
+  assert.equal(spokenText('₹1,20,000 in 25–30 mins', 'en-IN'), '120000 rupees in 25 to 30 minutes')
+  assert.equal(spokenText('₹1 in 1 min', 'en-IN'), '1 rupee in 1 minute')
+  console.log('English and Hindi speech checks passed for dish names, quantities, prices and delivery times.')
+}
+
+async function verifyDictation() {
+  const token = await customer()
+  const postAudio = (lang, body = 'test recording', auth = token, type = 'audio/webm;codecs=opus') =>
+    fetch(base + '/api/genie/transcribe?lang=' + lang, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + auth, 'Content-Type': type }, body,
+    })
+  assert.equal((await postAudio('en', 'clip', 'invalid')).status, 401)
+  assert.equal((await postAudio('fr')).status, 400)
+  assert.equal((await postAudio('hi', '')).status, 400)
+  assert.equal((await postAudio('en', 'clip', token, 'text/plain')).status, 400)
+  assert.equal((await postAudio('en', Buffer.alloc(2 * 1024 * 1024 + 1))).status, 413)
+
+  const text = 'दो मसाला डोसा'
+  fake.keyFailures.set(keys[0], { status: 429, once: true })
+  fake.script.push({ text }, { text: 'yes', segments: [{ no_speech_prob: 0.99 }] }, { text: 'two masala doses and idle sambar' })
+  const reply = await postAudio('hi')
+  assert.equal(reply.status, 200)
+  assert.equal(reply.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await reply.json(), { text })
+  const request = fake.requests.at(-1)
+  assert.equal(request.model, 'whisper-large-v3-turbo')
+  assert.equal(request.key, keys[1])
+  assert.equal(request.language, 'hi')
+  assert.equal(request.file.type, 'audio/webm')
+  assert.equal(await request.file.text(), 'test recording')
+  assert.equal((await postAudio('en')).status, 422)
+  assert.deepEqual(await (await postAudio('en', 'clip', token, 'audio/mp4')).json(), { text: 'two masala dosas and idli sambar' })
+  assert.equal(fake.requests.at(-1).language, 'en')
+  assert.deepEqual((await conversation(token)).turns, [])
+  assert.deepEqual((await cartOf(token)).items, [])
+  console.log('Dictation checks passed for auth, clip limits, language, provider retry, silence and draft isolation.')
+}
+
 async function verifyWithModel(fixture) {
   ({ base, db } = fixture)
   const { rows } = await db.query(
@@ -592,6 +653,7 @@ async function verifyWithModel(fixture) {
   await verifyUsedUpKeys()
   assert.doesNotMatch(fixture.log(), /Set at least 3/)
   await verifySecrets(fixture.log())
+  await verifyDictation()
 }
 
 function verifyMinimumKeys() {
@@ -620,11 +682,17 @@ async function verifyWithoutKey({ base }) {
   })
   assert.equal(response.status, 503)
   assert.equal((await response.json()).code, 'genie_unavailable')
+  const audio = await fetch(base + '/api/genie/transcribe?lang=en', {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'audio/webm' }, body: 'clip',
+  })
+  assert.equal(audio.status, 503)
   assert.equal((await (await fetch(base + '/api/genie/conversation', { headers })).json()).available, false)
   console.log('Without a provider key the server starts and chat returns 503.')
 }
 
 try {
+  verifyPause()
+  verifyPronunciation()
   verifyConsentWords()
   verifyHindiCounts()
   verifyGeneralQueries()

@@ -4,65 +4,6 @@ import { problemText, request, send } from './session'
 import { rupees } from './catalogue'
 import type { MenuDish } from '../backend/menu'
 
-interface Recognition {
-  lang: string
-  start(): void
-  abort(): void
-  onresult: (event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void
-  onerror: () => void
-  onend: () => void
-}
-type Constructor = new () => Recognition
-const browser = window as Window & { SpeechRecognition?: Constructor; webkitSpeechRecognition?: Constructor }
-const Recognizer = browser.SpeechRecognition ?? browser.webkitSpeechRecognition
-
-export function Voice({ reply, dictate, disabled }: {
-  reply: string; dictate: (text: string) => void; disabled: boolean
-}) {
-  const mic = useRef<Recognition | null>(null)
-  const [listening, setListening] = useState(false)
-  const [spoken, setSpoken] = useState(false)
-  const [lang, setLang] = useState('en-IN')
-  const [error, setError] = useState('')
-  useEffect(() => () => {
-    mic.current?.abort()
-    window.speechSynthesis?.cancel()
-  }, [])
-  useEffect(() => {
-    if (!spoken) return
-    speechSynthesis.cancel()
-    if (!reply || disabled) return
-    const speech = new SpeechSynthesisUtterance(reply)
-    speech.lang = lang
-    speechSynthesis.speak(speech)
-  }, [reply, spoken, disabled, lang])
-
-  function listen() {
-    if (!Recognizer) return
-    if (mic.current) return mic.current.abort()
-    window.speechSynthesis?.cancel()
-    const input = mic.current = new Recognizer()
-    input.lang = lang
-    input.onresult = event => dictate(event.results[0][0].transcript.slice(0, 1000))
-    input.onerror = () => setError('Check microphone access or type your message.')
-    input.onend = () => { mic.current = null; setListening(false) }
-    setError('')
-    setListening(true)
-    try { input.start() } catch { input.onerror(); input.onend() }
-  }
-  return <>
-    {Recognizer && <button type="button" className="text-button" disabled={disabled} onClick={listen}>
-      {listening ? 'Stop listening' : 'Dictate'}
-    </button>}
-    {Recognizer && <select aria-label="Voice language" value={lang} onChange={e => setLang(e.target.value)}>
-      <option value="en-IN">English</option><option value="hi-IN">Hindi</option>
-    </select>}
-    {window.speechSynthesis && <button type="button" className="text-button" aria-pressed={spoken}
-      onClick={() => { speechSynthesis.cancel(); setSpoken(!spoken) }}>Read aloud {spoken ? 'on' : 'off'}</button>}
-    {error && <span role="alert">{error}</span>}
-  </>
-}
-
 export function GroupLink({ refresh }: { refresh: () => void }) {
   const [invite, setInvite] = useState('')
   const [expiry, setExpiry] = useState(0)

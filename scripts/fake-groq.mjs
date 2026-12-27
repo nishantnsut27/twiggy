@@ -8,10 +8,14 @@ export async function startFakeGroq() {
   const keyFailures = new Map()
 
   const server = createServer(async (req, res) => {
-    let body = ''
-    for await (const chunk of req) body += chunk
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const body = Buffer.concat(chunks)
     const key = req.headers.authorization.replace('Bearer ', '')
-    const request = JSON.parse(body)
+    const transcription = req.url === '/audio/transcriptions'
+    const request = transcription
+      ? Object.fromEntries(await new Response(body, { headers: { 'Content-Type': req.headers['content-type'] } }).formData())
+      : JSON.parse(body.toString())
     requests.push({ key, ...request })
     const failure = keyFailures.get(`${key} ${request.model}`) ?? keyFailures.get(key)
     if (failure) {
@@ -23,6 +27,11 @@ export async function startFakeGroq() {
 
     const next = script.shift()
     const reply = (typeof next === 'function' ? next(request) : next) ?? { text: 'The script is empty.' }
+    if (transcription) {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(reply))
+      return
+    }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     const send = (delta, finish_reason = null) => res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`)
     if (reply.text) {

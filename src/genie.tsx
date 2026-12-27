@@ -7,7 +7,8 @@ import {
   streamMessage, type Cart, type Checkout, type Conversation, type GenieEvent, type Order, type PendingCheckout,
   type Step, type ToolStep, type Turn,
 } from './genie-stream'
-import { GroupLink, Voice } from './genie-extras'
+import { GroupLink } from './genie-extras'
+import { Voice } from './voice'
 import { suggestions } from './home'
 import { newerOrder, OrderCard } from './order'
 import { Link, PageHeading } from './router'
@@ -285,13 +286,17 @@ function useGenie() {
     closeCheckout: () => setPending(null),
     stop: () => stream.current?.abort(),
     async startOver() {
+      setBusy(true)
       setProblem('')
       try {
         const conversation = await request<Conversation>('/api/genie/conversation', { method: 'DELETE' })
         setTurns(conversation.turns)
         setPending(null)
+        setAnnouncement('')
       } catch (error) {
         setProblem(problemText(error))
+      } finally {
+        setBusy(false)
       }
     },
   }
@@ -503,7 +508,10 @@ export function Genie({ opening, onOpened }: { opening?: Opening; onOpened: () =
           {narrow && contents && <CartSheet cart={cart}>{contents}</CartSheet>}
           <div className="voice-options">
             <Voice reply={genie.announcement} disabled={busy || phase !== 'ready'}
-              dictate={text => { setDraft(text); input.current?.focus() }} />
+              dictate={text => {
+                setDraft(previous => [previous.trimEnd(), text].filter(Boolean).join(' ').slice(0, 1000))
+                input.current?.focus()
+              }} />
           </div>
           <form className="composer" onSubmit={submit}>
             <label className="sr-only" htmlFor="genie-message">Message Genie</label>

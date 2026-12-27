@@ -293,9 +293,68 @@
   .thinking span, .tool-running .tool-mark { animation: none }
 }
 
-.voice-options { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-block: .35rem; font-size: .92rem }
-.voice-options select, .group-link input { color: inherit; background: transparent; border: 1px solid var(--muted); border-radius: .45rem; padding: .25rem; font: inherit }
-.voice-options [aria-pressed=true] { text-decoration: underline }
+.voice-options { min-width: 0; font-size: .91rem; container-type: inline-size }
+.voice-toolbar:not([hidden]), .voice-settings, .voice-input, .voice-line { display: flex; align-items: center }
+.voice-toolbar { flex-wrap: wrap; gap: 6px; justify-content: space-between }
+.voice-options button:not(.text-button), .voice-line [role=status] {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 44px; border: 0; padding: 0 12px; border-radius: var(--control-radius);
+  background: transparent; font-weight: 600; line-height: 1.2; white-space: nowrap;
+}
+.voice-options svg { flex: none }
+.voice-input { background: var(--soft); border-radius: var(--control-radius); max-width: 100% }
+.voice-input .dictate::after { content: ''; height: 18px; width: 1px; margin-right: -12px; margin-left: 5px; background: #cbb674 }
+.voice-options select {
+  appearance: none; display: block; min-width: 0; text-overflow: ellipsis; border-color: transparent;
+  padding: 6px 30px 6px 11px; background-color: transparent; background-position: right 10px center; font-weight: 550;
+}
+.voice-input select { field-sizing: content }
+.voice-options select:focus-visible { outline-offset: 0 }
+.voice-options button.read-toggle { padding-inline: 8px 2px; margin-left: auto }
+.read-toggle i { width: 32px; padding: 3px; border-radius: 12px; background: var(--muted) }
+.read-toggle i::before { display: block; content: ''; width: 14px; height: 14px; border-radius: 50%; background: white; transition: transform 170ms var(--settle) }
+.read-toggle[aria-pressed=true] i { background: var(--stage) }
+.read-toggle[aria-pressed=true] i::before { transform: translateX(12px); background: var(--ink) }
+.voice-settings { flex: 1 0 100%; min-width: 0; gap: 6px }
+.voice-settings select { flex: 1; width: 0; background-color: var(--surface-sunken) }
+.voice-options button.voice-preview { gap: 4px; padding-inline: 9px; margin-left: auto }
+.voice-options [role=alert] { display: block; margin-top: 6px; color: var(--danger); overflow-wrap: anywhere }
+.voice-capture { padding: 5px 5px 5px 13px; background: var(--soft); border-radius: 15px }
+.voice-line { gap: 6px }
+.voice-line [role=status] { padding: 0; justify-content: start; min-width: 5.65rem; font-weight: 650 }
+.voice-line [role=status] svg { color: var(--accent-hover) }
+.voice-capture small { display: block; margin-bottom: 3px; color: var(--on-stage-muted); line-height: 1.35; font-size: .82rem }
+.voice-options .mic-done[type=button] { margin-left: auto; background: var(--ink); color: white; gap: 4px }
+.voice-options button.mic-cancel { min-width: 44px }
+.voice-line [role=status]:first-child:nth-last-child(2) { margin-right: auto }
+.mic-wave { flex: 1; min-width: 0; max-width: 190px; display: flex; align-items: center; justify-content: end; gap: 3px; overflow: hidden; margin-inline: auto }
+.mic-wave i { flex: 0 0 3px; height: 28px; border-radius: 3px; background: var(--accent-hover); transition: transform 95ms linear }
+@media (hover:hover) {
+  .voice-input :is(button,select):hover, .voice-options button.mic-cancel:hover { background-color: var(--soft-hover) }
+  .voice-options :is(.voice-preview,.read-toggle):hover { background-color: var(--surface-sunken) }
+  .voice-options .mic-done[type=button]:hover { background: var(--primary-hover) }
+}
+@container (max-width: 420px) {
+  .voice-options button.read-toggle svg { display: none }
+  .voice-options button.dictate { padding-inline: 9px; gap: 4px }
+  .voice-input .dictate::after { margin-right: -9px }
+  .voice-input select { padding-inline: 8px 25px; background-position: right 7px center }
+  .mic-wave { justify-content: end; margin-inline: 1px }
+}
+@container (max-width: 365px) {
+  .voice-options button.read-toggle { padding-inline: 2px; gap: 5px }
+  .voice-options button.read-toggle svg { display: block }
+  .voice-toolbar .voice-input { max-width: calc(100% - 66px) }
+  .voice-options button.dictate { padding-inline: 7px }
+  .voice-input .dictate::after { margin-right: -7px; margin-left: 2px }
+  .read-toggle span { display: none }
+  .voice-options .mic-done[type=button] { min-width: 44px; padding-inline: 8px }
+  .mic-done svg { display: none }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mic-wave i { transform: scaleY(.15) !important }
+}
+.group-link input { color: inherit; background: transparent; border: 1px solid var(--muted); border-radius: .45rem; padding: .25rem; font: inherit }
 .group-link { padding-block: .4rem; font-size: .95rem }
 .group-link input { width: 100% }
 .group-link span { margin-inline-start: .5rem }
